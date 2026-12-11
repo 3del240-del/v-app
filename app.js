@@ -1978,7 +1978,78 @@ async function init() {
   // التايم لاين: سحب المؤشر + دوسة للنقل الفوري
   let drag = null;
   let lpTimer = 0;
+  let pick = null;
+
+  function dropLine() {
+    let el = $('#dropLine');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'drop-line';
+      el.id = 'dropLine';
+      els.tlInner.appendChild(el);
+    }
+    return el;
+  }
+
+  function startPickup(id, card) {
+    const idx = S.clips.findIndex((c) => c.id === id);
+    if (idx < 0) return;
+    drag = null;
+    S.scrubbing = false;
+    const starts = clipStarts();
+    pick = { id, idx, card, x0: 0, moved: false, to: idx, starts, startX: 0 };
+    card.classList.add('picked');
+    dropLine().style.display = 'block';
+    dropLine().style.left = (starts[idx] * PPS) + 'px';
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+    toast('اسحب المقطع لمكانه');
+  }
+
+  function pickupMove(e) {
+    if (!pick) return;
+    const dx = e.clientX - pick.startX;
+    if (!pick.moved && Math.abs(dx) > 5) pick.moved = true;
+    if (!pick.moved) return;
+    pick.card.style.transform = 'translateX(' + dx + 'px)';
+    const cardCenter = pick.starts[pick.idx] * PPS + (clipDur(S.clips[pick.idx]) * PPS) / 2 + dx;
+    let to = 0;
+    for (let i = 0; i < S.clips.length; i++) {
+      if (i === pick.idx) continue;
+      const c0 = pick.starts[i] * PPS + (clipDur(S.clips[i]) * PPS) / 2;
+      if (cardCenter > c0) to++;
+    }
+    pick.to = clamp(to, 0, S.clips.length - 1);
+    const lineX = (pick.to <= pick.idx ? pick.starts[pick.to] : pick.starts[pick.to] + clipDur(S.clips[pick.to])) * PPS;
+    dropLine().style.left = lineX + 'px';
+  }
+
+  function pickupEnd() {
+    if (!pick) return;
+    const p = pick;
+    pick = null;
+    p.card.classList.remove('picked');
+    p.card.style.transform = '';
+    const dl = $('#dropLine');
+    if (dl) dl.style.display = 'none';
+    if (!p.moved) {
+      S.multi = [p.id];
+      paintMulti();
+      toast('اختار مقاطع تانية للدمج');
+      return;
+    }
+    if (p.to !== p.idx) {
+      pushUndo();
+      const [c0] = S.clips.splice(p.idx, 1);
+      S.clips.splice(p.to, 0, c0);
+      S.selectedId = c0.id;
+      renderAll();
+      seekToProject(projectStart(p.to));
+      toast('اتغيّر الترتيب');
+    }
+  }
+
   function onScrubMove(e) {
+    if (pick) { pickupMove(e); return; }
     if (!drag) return;
     const dx = e.clientX - drag.x0;
     if (!drag.moved && Math.abs(dx) > 4) { drag.moved = true; clearTimeout(lpTimer); }
@@ -1994,6 +2065,13 @@ async function init() {
   }
   function onScrubEnd(e) {
     clearTimeout(lpTimer);
+    if (pick) {
+      pickupEnd();
+      document.removeEventListener('pointermove', onScrubMove);
+      document.removeEventListener('pointerup', onScrubEnd);
+      document.removeEventListener('pointercancel', onScrubEnd);
+      return;
+    }
     document.removeEventListener('pointermove', onScrubMove);
     document.removeEventListener('pointerup', onScrubEnd);
     document.removeEventListener('pointercancel', onScrubEnd);
@@ -2016,15 +2094,16 @@ async function init() {
       if (card.classList.contains('tlc')) {
         const id = card.dataset.id;
         clearTimeout(lpTimer);
+        const downX = e.clientX;
         lpTimer = setTimeout(() => {
           if (!drag || drag.moved) return;
-          S.multi = [id];
-          paintMulti();
-          toast('اختار مقاطع تانية للدمج');
-        }, 520);
+          startPickup(id, card);
+          if (pick) pick.startX = downX;
+        }, 480);
       }
     }
     drag = { x0: e.clientX, moved: false };
+    if (pick) pick.startX = e.clientX;
     S.scrubbing = true;
     try { els.tl.setPointerCapture(e.pointerId); } catch (err) {}
     document.addEventListener('pointermove', onScrubMove);
