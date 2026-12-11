@@ -2372,6 +2372,7 @@ async function init() {
   // سحب/تحجيم/تدوير النص على المعاينة (لمس حقيقي)
   const pointers = new Map();
   let g = null;
+  let firstTarget = 'clip';
   function canvasPt(e) {
     const r = els.preview.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * S.res.w, y: (e.clientY - r.top) / r.height * S.res.h };
@@ -2430,7 +2431,7 @@ async function init() {
       const ps = Array.from(pointers.values());
       const d0 = Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y));
       const a0 = Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x);
-      if (cur.t) {
+      if (cur.t && firstTarget === 'text') {
         g = { mode: 'pinch', t: cur.t, d0, a0, size0: cur.t.size, rot0: cur.t.rot || 0 };
       } else {
         const ct = clipTr();
@@ -2441,9 +2442,11 @@ async function init() {
     }
     if (pointers.size > 2) return;
 
+    firstTarget = 'clip';
     if (cur.t) {
       const h = handleHit(pt, cur.t);
       if (h) {
+        firstTarget = 'text';
         const b = textBox(pctx, cur.t, S.res.w, S.res.h);
         g = { mode: h === 'rot' ? 'rotate' : 'scale', t: cur.t, cx: b.cx, cy: b.cy,
           d0: Math.max(1, Math.hypot(pt.x - b.cx, pt.y - b.cy)), a0: Math.atan2(pt.y - b.cy, pt.x - b.cx),
@@ -2452,8 +2455,9 @@ async function init() {
         return;
       }
     }
-    const hit = cur.t ? hitText(cur.cl, cur.lt, pt.x, pt.y) : null;
+    const hit = hitText(cur.cl, cur.lt, pt.x, pt.y);
     if (hit) {
+      firstTarget = 'text';
       const wasSel = S.textSel === hit.id;
       S.textSel = hit.id;
       g = { mode: 'move', t: hit, p0: pt, fx: textX(hit), fy: hit.y, wasSel, moved: false, t0: Date.now() };
