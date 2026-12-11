@@ -258,20 +258,33 @@ function plainClip(c) {
     color: c.color || { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 } };
 }
 async function saveProject() {
-  const d = await db(); if (!d) return;
+  const st0 = document.getElementById('saveState');
+  const d = await db();
+  if (!d) {
+    if (st0) { st0.textContent = 'فشل الحفظ ⚠'; st0.classList.add('show', 'err'); setTimeout(() => st0.classList.remove('show'), 2600); }
+    toast('مش قادر أحفظ المشروع على الجهاز');
+    return;
+  }
   if (!S.projectId) S.projectId = 'p' + Date.now().toString(36);
   const data = { id: S.projectId, name: S.projName, savedAt: Date.now(),
     clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res, exportOpts: S.exportOpts,
     overlays: S.overlays.map((o) => ({ ...o })) };
-  await new Promise((res) => {
+  const ok = await new Promise((res) => {
     try {
       const tx = d.transaction(STORE, 'readwrite');
       tx.objectStore(STORE).put(data, S.projectId);
-      tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
-    } catch (e) { res(); }
+      tx.oncomplete = () => res(true);
+      tx.onerror = () => res(false);
+      tx.onabort = () => res(false);
+    } catch (e) { res(false); }
   });
-  try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
   const st = document.getElementById('saveState');
+  if (!ok) {
+    if (st) { st.textContent = 'فشل الحفظ ⚠'; st.classList.add('show', 'err'); setTimeout(() => st.classList.remove('show'), 2600); }
+    toast('فشل الحفظ — المساحة على الجهاز ممكن تكون اتملأت');
+    return;
+  }
+  try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
   if (st) { st.textContent = 'محفوظ ✓'; st.classList.add('show'); setTimeout(() => st.classList.remove('show'), 1600); }
 }
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveProject, 800); }
@@ -2951,7 +2964,10 @@ async function init() {
 
   const hadProject = await restoreProject();
   renderAll();
-  if (hadProject) showEditor(); else showHome();
+  if (hadProject) {
+    showEditor();
+    if (S.clips.length) setTimeout(() => { seekToProject(0).catch(() => {}); }, 260);
+  } else showHome();
   let rzT = null;
   window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { renderTimeline(); fitPreview(); }, 120); });
   window.__V = {
