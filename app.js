@@ -538,6 +538,12 @@ function drawFrame(ctx, video, clip, clipTime, W, H, opts) {
     const maxW = W * 0.9;
     const lines = wrapLines(ctx, tx.text, maxW);
     const lineH = size * 1.3;
+    ctx.save();
+    if (tx.rot) {
+      ctx.translate(txc, tx.y * H);
+      ctx.rotate(tx.rot * Math.PI / 180);
+      ctx.translate(-txc, -tx.y * H);
+    }
     let y = tx.y * H - ((lines.length - 1) * lineH) / 2;
     for (const line of lines) {
       ctx.lineJoin = 'round';
@@ -548,6 +554,7 @@ function drawFrame(ctx, video, clip, clipTime, W, H, opts) {
       ctx.fillText(line, txc, y, maxW);
       y += lineH;
     }
+    ctx.restore();
   }
 }
 
@@ -564,15 +571,52 @@ function drawPreview() {
   if (S.textSel) {
     const sel = clip.texts.find((t) => t.id === S.textSel);
     if (sel && local >= sel.start - 0.02 && local <= sel.end + 0.02) {
-      const b = textBox(pctx, sel, S.res.w, S.res.h);
-      pctx.save();
-      pctx.strokeStyle = 'rgba(120,140,255,.95)';
-      pctx.lineWidth = Math.max(2, S.res.w / 320);
-      pctx.setLineDash([8, 6]);
-      pctx.strokeRect(b.x - 8, b.y - 8, b.w + 16, b.h + 16);
-      pctx.restore();
+      drawTextHandles(pctx, sel, S.res.w, S.res.h);
     }
   }
+}
+
+function handleRadius(W) { return Math.max(11, W * 0.021); }
+
+function drawTextHandles(ctx, tx, W, H) {
+  const b = textBox(ctx, tx, W, H);
+  const r = handleRadius(W);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(120,140,255,.95)';
+  ctx.lineWidth = Math.max(2, W / 340);
+  ctx.setLineDash([7, 5]);
+  ctx.strokeRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
+  ctx.setLineDash([]);
+  const pts = [
+    [b.x - 6, b.y - 6], [b.x + b.w + 6, b.y - 6],
+    [b.x - 6, b.y + b.h + 6], [b.x + b.w + 6, b.y + b.h + 6],
+  ];
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#4f63e8';
+  ctx.lineWidth = Math.max(2, W / 300);
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.rect(p[0] - r * 0.55, p[1] - r * 0.55, r * 1.1, r * 1.1);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // مقبض الدوران فوق النص
+  const rx = b.cx, ry = b.y - 6 - r * 2.2;
+  ctx.beginPath();
+  ctx.moveTo(b.cx, b.y - 6);
+  ctx.lineTo(rx, ry + r * 0.9);
+  ctx.strokeStyle = 'rgba(120,140,255,.8)';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(rx, ry, r * 0.9, 0, Math.PI * 2);
+  ctx.fillStyle = '#4f63e8';
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = Math.max(1.6, W / 420);
+  ctx.beginPath();
+  ctx.arc(rx, ry, r * 0.42, -0.6, Math.PI * 1.5);
+  ctx.stroke();
+  ctx.restore();
 }
 
 const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/></svg>';
@@ -1662,46 +1706,133 @@ async function init() {
     }
   }
 
-  // سحب النص على المعاينة
-  let pDrag = null;
-  els.preview.addEventListener('pointerdown', (e) => {
-    const idx = clipIndexAt(S.playhead);
-    const cl = S.clips[idx];
-    if (!cl) return;
-    const lt = clamp(S.playhead - projectStart(idx), 0, clipDur(cl));
+  // سحب/تحجيم/تدوير النص على المعاينة (لمس حقيقي)
+  const pointers = new Map();
+  let g = null;
+  function canvasPt(e) {
     const r = els.preview.getBoundingClientRect();
-    const px = (e.clientX - r.left) / r.width * S.res.w;
-    const py = (e.clientY - r.top) / r.height * S.res.h;
-    const hit = hitText(cl, lt, px, py);
-    if (!hit) return;
-    e.preventDefault();
-    S.textSel = hit.id;
-    pDrag = { hit, cl, x0: e.clientX, y0: e.clientY, fx: textX(hit), fy: hit.y };
+    return { x: (e.clientX - r.left) / r.width * S.res.w, y: (e.clientY - r.top) / r.height * S.res.h };
+  }
+  function selCtx() {
+    const i = clipIndexAt(S.playhead);
+    const cl = S.clips[i];
+    if (!cl) return null;
+    const lt = clamp(S.playhead - projectStart(i), 0, clipDur(cl));
+    const t = S.textSel ? cl.texts.find((x) => x.id === S.textSel) : null;
+    return { cl, lt, t };
+  }
+  function handleHit(pt, tx) {
+    const b = textBox(pctx, tx, S.res.w, S.res.h);
+    const r = handleRadius(S.res.w);
+    const hs = [
+      ['nw', b.x - 6, b.y - 6], ['ne', b.x + b.w + 6, b.y - 6],
+      ['sw', b.x - 6, b.y + b.h + 6], ['se', b.x + b.w + 6, b.y + b.h + 6],
+      ['rot', b.cx, b.y - 6 - r * 2.2],
+    ];
+    for (const h of hs) if (Math.hypot(pt.x - h[1], pt.y - h[2]) < r * 2.0) return h[0];
+    return null;
+  }
+  els.preview.addEventListener('pointerdown', (e) => {
+    const cur = selCtx();
+    if (!cur || !cur.cl) return;
+    const pt = canvasPt(e);
+    pointers.set(e.pointerId, pt);
+    try { els.preview.setPointerCapture(e.pointerId); } catch (err) {}
     document.addEventListener('pointermove', pMove);
     document.addEventListener('pointerup', pEnd);
     document.addEventListener('pointercancel', pEnd);
+    if (pointers.size === 2) {
+      if (!cur.t) return;
+      const ps = Array.from(pointers.values());
+      const b = textBox(pctx, cur.t, S.res.w, S.res.h);
+      g = {
+        mode: 'pinch', t: cur.t,
+        d0: Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y)),
+        a0: Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x),
+        size0: cur.t.size, rot0: cur.t.rot || 0,
+      };
+      return;
+    }
+    if (pointers.size > 2) return;
+    if (cur.t) {
+      const h = handleHit(pt, cur.t);
+      if (h) {
+        const b = textBox(pctx, cur.t, S.res.w, S.res.h);
+        g = { mode: h === 'rot' ? 'rotate' : 'scale', t: cur.t, cx: b.cx, cy: b.cy,
+          d0: Math.max(1, Math.hypot(pt.x - b.cx, pt.y - b.cy)), a0: Math.atan2(pt.y - b.cy, pt.x - b.cx),
+          size0: cur.t.size, rot0: cur.t.rot || 0, pushed: false };
+        e.preventDefault();
+        return;
+      }
+    }
+    const hit = hitText(cur.cl, cur.lt, pt.x, pt.y);
+    if (!hit) {
+      if (S.textSel) { S.textSel = null; drawPreview(); renderTextLane(); }
+      return;
+    }
+    S.textSel = hit.id;
+    g = { mode: 'move', t: hit, p0: pt, fx: textX(hit), fy: hit.y };
+    e.preventDefault();
     renderTextLane();
     drawPreview();
   });
+
   function pMove(e) {
-    if (!pDrag) return;
-    const r = els.preview.getBoundingClientRect();
-    const dx = (e.clientX - pDrag.x0) / r.width;
-    const dy = (e.clientY - pDrag.y0) / r.height;
-    const bx = textBox(pctx, pDrag.hit, S.res.w, S.res.h);
-    const hx = bx.w / 2 / S.res.w, hy = bx.h / 2 / S.res.h;
-    pDrag.hit.x = clamp(pDrag.fx + dx, Math.min(0.5, hx), Math.max(0.5, 1 - hx));
-    pDrag.hit.y = clamp(pDrag.fy + dy, Math.min(0.5, hy), Math.max(0.5, 1 - hy));
-    drawPreview();
+    if (!g) return;
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, canvasPt(e));
+    const t = g.t;
+    if (g.mode === 'pinch') {
+      const ps = Array.from(pointers.values());
+      if (ps.length < 2) return;
+      const d = Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y));
+      const a = Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x);
+      t.size = clamp(g.size0 * (d / g.d0), 2, 60);
+      t.rot = clamp(g.rot0 + (a - g.a0) * 180 / Math.PI, -180, 180);
+      drawPreview();
+      return;
+    }
+    const pt = canvasPt(e);
+    if (g.mode === 'move') {
+      const dx = (pt.x - g.p0.x) / S.res.w, dy = (pt.y - g.p0.y) / S.res.h;
+      const bx = textBox(pctx, t, S.res.w, S.res.h);
+      const hx = bx.w / 2 / S.res.w, hy = bx.h / 2 / S.res.h;
+      t.x = clamp(g.fx + dx, Math.min(0.5, hx), Math.max(0.5, 1 - hx));
+      t.y = clamp(g.fy + dy, Math.min(0.5, hy), Math.max(0.5, 1 - hy));
+      drawPreview();
+    } else if (g.mode === 'scale') {
+      const d = Math.max(1, Math.hypot(pt.x - g.cx, pt.y - g.cy));
+      t.size = clamp(g.size0 * (d / g.d0), 2, 60);
+      drawPreview();
+    } else if (g.mode === 'rotate') {
+      const a = Math.atan2(pt.y - g.cy, pt.x - g.cx);
+      t.rot = clamp(g.rot0 + (a - g.a0) * 180 / Math.PI, -180, 180);
+      drawPreview();
+    }
   }
-  function pEnd() {
-    document.removeEventListener('pointermove', pMove);
-    document.removeEventListener('pointerup', pEnd);
-    document.removeEventListener('pointercancel', pEnd);
-    if (!pDrag) return;
-    pDrag = null;
-    scheduleSave();
-    toast('اتظبط مكان النص');
+
+  function pEnd(e) {
+    if (e && e.pointerId !== undefined) pointers.delete(e.pointerId);
+    if (pointers.size >= 1 && g && g.mode !== 'pinch') {
+      // سيبنا إصبع والتاني لسه على الشاشة
+    }
+    if (pointers.size === 0) {
+      document.removeEventListener('pointermove', pMove);
+      document.removeEventListener('pointerup', pEnd);
+      document.removeEventListener('pointercancel', pEnd);
+      if (!g) return;
+      const mode = g.mode;
+      g = null;
+      scheduleSave();
+      renderTextLane();
+      if (mode === 'move') toast('اتظبط مكان النص');
+      else if (mode === 'scale') toast('اتغيّر حجم النص');
+      else if (mode === 'rotate') toast('اتغيّر دوران النص');
+      else toast('اتظبط النص');
+    } else if (g && g.mode === 'pinch' && pointers.size < 2) {
+      g = null;
+      scheduleSave();
+      drawPreview();
+    }
   }
 
   // لوحة المقطع: حجم/موضع/دوران + keyframes
@@ -2006,6 +2137,7 @@ async function init() {
     saveProject, restoreProject, clearProject, openProject, newProject, showHome, renderHome, propAt,
     renderTimeline, renderTextLane, textBox, hitText, selectText,
     reverseClip, freezeFrame,
+    drawTextHandles,
   };
 }
 
