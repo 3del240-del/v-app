@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<title>V — مونتاج فيديو</title>
+<meta name="theme-color" content="#0b0b0f">
+<meta name="description" content="V — تطبيق مونتاج فيديو عربي. قص وتقسيم ونصوص وتصدير، وكل المعالجة على تليفونك.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="V">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">V</span>
+    <span class="projname" id="projName">مشروع جديد</span>
+  </div>
+  <div class="top-actions">
+    <button id="undoBtn" class="btn-icon" title="تراجع" aria-label="تراجع">↺</button>
+    <button id="exportBtn" class="btn-primary" disabled>تصدير</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <canvas id="preview" width="720" height="1280"></canvas>
+    <div class="empty" id="empty">
+      <div class="empty-logo">V</div>
+      <p>ابدأ بفيديو من معرض التليفون</p>
+      <button class="btn-primary big" id="pickBtn">اختار فيديو</button>
+    </div>
+    <div class="stage-bar">
+      <button id="playBtn" class="btn-icon play" aria-label="تشغيل">▶</button>
+      <span id="timeLabel" class="time">0:00 / 0:00</span>
+    </div>
+  </section>
+
+  <div class="install-bar" id="installBar">
+    <span>ثبّت V على شاشتك</span>
+    <button class="btn-primary small" id="installBtn">تثبيت</button>
+    <button class="btn-icon" id="installClose" aria-label="إغلاق">×</button>
+  </div>
+
+  <section class="editor">
+    <div class="scrub" id="scrub">
+      <div class="scrub-fill" id="scrubFill"></div>
+      <div class="scrub-head" id="scrubHead"></div>
+    </div>
+    <div class="timeline-row">
+      <div class="timeline" id="timeline"></div>
+      <button class="add-clip" id="addClipBtn" aria-label="أضف مقطع">+</button>
+    </div>
+    <div class="tools" id="tools">
+      <button class="tool" data-act="trim"><span>✂️</span>قص</button>
+      <button class="tool" data-act="split"><span>⧗</span>تقسيم</button>
+      <button class="tool" data-act="text"><span>T</span>نص</button>
+      <button class="tool" data-act="speed"><span>⚡</span>سرعة</button>
+      <button class="tool" data-act="vol"><span>🔊</span>صوت</button>
+      <button class="tool" data-act="left"><span>→</span>قدّم</button>
+      <button class="tool" data-act="right"><span>←</span>أخّر</button>
+      <button class="tool" data-act="dup"><span>⧉</span>تكرار</button>
+      <button class="tool danger" data-act="del"><span>🗑</span>حذف</button>
+    </div>
+  </section>
+</main>
+
+<video id="video" playsinline webkit-playsinline preload="auto"></video>
+<input type="file" id="fileInput" accept="video/*" multiple hidden>
+
+<!-- قص -->
+<div class="sheet" id="sheetTrim">
+  <div class="sheet-head"><b>قص المقطع</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-body">
+    <div class="row"><span>البداية</span><span class="val" id="trimInLbl">0:00</span></div>
+    <input type="range" id="trimIn" min="0" max="10" step="0.05" value="0">
+    <div class="row"><span>النهاية</span><span class="val" id="trimOutLbl">0:00</span></div>
+    <input type="range" id="trimOut" min="0" max="10" step="0.05" value="10">
+    <p class="hint">المدة بعد القص: <span id="trimDurLbl">0:00</span></p>
+  </div>
+</div>
+
+<!-- نص -->
+<div class="sheet" id="sheetText">
+  <div class="sheet-head"><b>نص</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-body">
+    <textarea id="textInput" rows="2" placeholder="اكتب النص هنا"></textarea>
+    <div class="row"><span>الحجم</span><span class="val" id="textSizeLbl">8</span></div>
+    <input type="range" id="textSize" min="3" max="16" step="0.5" value="8">
+    <div class="row"><span>المكان</span></div>
+    <div class="chips" id="textPos">
+      <button data-y="0.16">أعلى</button><button data-y="0.5" class="on">وسط</button><button data-y="0.86">أسفل</button>
+    </div>
+    <div class="row"><span>اللون</span></div>
+    <div class="chips colors" id="textColor">
+      <button data-color="#ffffff" class="on" style="--c:#fff"></button>
+      <button data-color="#ffe066" style="--c:#ffe066"></button>
+      <button data-color="#7c5cff" style="--c:#7c5cff"></button>
+      <button data-color="#25d366" style="--c:#25d366"></button>
+      <button data-color="#ff4d6d" style="--c:#ff4d6d"></button>
+    </div>
+    <div class="row"><span>يظهر من</span><span class="val" id="textStartLbl">0:00</span></div>
+    <input type="range" id="textStart" min="0" max="10" step="0.1" value="0">
+    <div class="row"><span>لحد</span><span class="val" id="textEndLbl">0:00</span></div>
+    <input type="range" id="textEnd" min="0" max="10" step="0.1" value="10">
+    <button class="btn-primary wide" id="textApply">أضف النص</button>
+    <div class="text-list" id="textList"></div>
+  </div>
+</div>
+
+<!-- سرعة -->
+<div class="sheet" id="sheetSpeed">
+  <div class="sheet-head"><b>سرعة المقطع</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-body">
+    <div class="chips" id="speedChips">
+      <button data-s="0.25">0.25x</button>
+      <button data-s="0.5">0.5x</button>
+      <button data-s="1" class="on">1x</button>
+      <button data-s="1.5">1.5x</button>
+      <button data-s="2">2x</button>
+      <button data-s="3">3x</button>
+    </div>
+  </div>
+</div>
+
+<!-- صوت -->
+<div class="sheet" id="sheetVol">
+  <div class="sheet-head"><b>صوت المقطع</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-body">
+    <div class="row"><span>المستوى</span><span class="val" id="volLbl">100%</span></div>
+    <input type="range" id="volRange" min="0" max="200" step="5" value="100">
+    <button class="btn-ghost wide" id="muteBtn">كتم الصوت</button>
+  </div>
+</div>
+
+<!-- تصدير -->
+<div class="modal" id="exportModal">
+  <div class="modal-box">
+    <b>جاري التصدير…</b>
+    <div class="bar"><div class="bar-fill" id="expFill"></div></div>
+    <p class="pct" id="expPct">0%</p>
+    <p class="hint">سيب التطبيق مفتوح في المقدمة. التصدير بيمشي بسرعة الفيديو نفسه.</p>
+    <button class="btn-ghost wide" id="expCancel">إلغاء</button>
+  </div>
+</div>
+
+<!-- نتيجة -->
+<div class="modal" id="resultModal">
+  <div class="modal-box">
+    <b>تم التصدير <span class="ok">✓</span></b>
+    <p class="hint" id="resInfo"></p>
+    <a id="resDownload" class="btn-primary wide" download>تنزيل الفيديو</a>
+    <button class="btn-ghost wide" id="resShare">مشاركة</button>
+    <button class="btn-ghost wide" data-close>تمام</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
