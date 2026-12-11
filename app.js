@@ -2121,14 +2121,17 @@ async function init() {
     const dx = e.clientX - drag.x0;
     if (!drag.moved && Math.abs(dx) > 4) { drag.moved = true; clearTimeout(lpTimer); }
     if (!drag.moved) return;
-    const r = els.tl.getBoundingClientRect();
-    if (e.clientX < r.left + 34) els.tl.scrollLeft = Math.max(0, els.tl.scrollLeft - 14);
-    else if (e.clientX > r.right - 34) els.tl.scrollLeft = els.tl.scrollLeft + 14;
-    const t = timeAtX(e.clientX);
-    S.playhead = t;
-    updateTimeUI();
-    const now = performance.now();
-    if (now - scrubT > 70) { scrubT = now; scrubTo(t); }
+    if (drag.ph) {
+      const t = timeAtX(e.clientX);
+      S.playhead = t;
+      updateTimeUI();
+      const now = performance.now();
+      if (now - scrubT > 70) { scrubT = now; scrubTo(t); }
+      return;
+    }
+    // سحب الشريط = تحريك المحتوى مع الإصبع (سحب لليمين = وقت أقدم)
+    els.tl.scrollLeft = drag.sl0 - dx;
+    placePlayhead();
   }
   function onScrubEnd(e) {
     clearTimeout(lpTimer);
@@ -2144,8 +2147,10 @@ async function init() {
     document.removeEventListener('pointercancel', onScrubEnd);
     if (!drag) return;
     const moved = drag.moved;
+    const wasPh = drag.ph;
     drag = null;
     S.scrubbing = false;
+    if (moved && !wasPh) { placePlayhead(); return; }
     const t = (e && typeof e.clientX === 'number' && isFinite(e.clientX)) ? timeAtX(e.clientX) : S.playhead;
     seekToProject(clamp(t, 0, Math.max(0, totalDuration())));
     renderTimeline();
@@ -2170,7 +2175,7 @@ async function init() {
         }, 480);
       }
     }
-    drag = { x0: e.clientX, moved: false };
+    drag = { x0: e.clientX, sl0: els.tl.scrollLeft, moved: false };
     if (pick) pick.startX = e.clientX;
     S.scrubbing = true;
     try { els.tl.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2186,7 +2191,7 @@ async function init() {
       if (S.exporting) return;
       e.stopPropagation();
       e.preventDefault();
-      drag = { x0: e.clientX, moved: true };
+      drag = { x0: e.clientX, sl0: els.tl.scrollLeft, moved: true, ph: true };
       S.scrubbing = true;
       document.addEventListener('pointermove', onScrubMove);
       document.addEventListener('pointerup', onScrubEnd);
