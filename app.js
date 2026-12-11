@@ -43,6 +43,8 @@ const S = {
   scrubbing: false,
   exportOpts: { long: 720, fps: 30, bitrate: 4000000 },
   textSel: null,
+  overlays: [],
+  selOverlay: null,
 };
 
 const els = {
@@ -53,6 +55,7 @@ const els = {
   tlInner: $('#tlInner'),
   tlRuler: $('#tlRuler'),
   laneVideo: $('#laneVideo'),
+  laneOver: $('#laneOver'),
   laneAudio: $('#laneAudio'),
   laneText: $('#laneText'),
   playhead: $('#playhead'),
@@ -244,7 +247,8 @@ async function saveProject() {
   const d = await db(); if (!d) return;
   if (!S.projectId) S.projectId = 'p' + Date.now().toString(36);
   const data = { id: S.projectId, name: S.projName, savedAt: Date.now(),
-    clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res, exportOpts: S.exportOpts };
+    clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res, exportOpts: S.exportOpts,
+    overlays: S.overlays.map((o) => ({ ...o })) };
   await new Promise((res) => {
     try {
       const tx = d.transaction(STORE, 'readwrite');
@@ -279,6 +283,21 @@ async function readProject(id) {
     } catch (e) { res(null); }
   });
 }
+async function hydrateOverlays(rec) {
+  const out = [];
+  for (const o of rec.overlays || []) {
+    if (!o || !o.file) continue;
+    const url = URL.createObjectURL(o.file);
+    const meta = await probe(url);
+    if (!meta) { URL.revokeObjectURL(url); continue; }
+    out.push(Object.assign({}, o, {
+      url, w: meta.w || o.w, h: meta.h || o.h,
+      duration: meta.duration || o.duration, thumb: meta.thumb || o.thumb,
+    }));
+  }
+  return out;
+}
+
 async function hydrate(rec) {
   const out = [];
   for (const c of rec.clips || []) {
@@ -310,6 +329,10 @@ async function restoreProject() {
     els.preview.width = rec.res.w;
     els.preview.height = rec.res.h;
   }
+  S.overlays = await hydrateOverlays(rec);
+  S.selOverlay = null;
+  ovVideos.clear();
+  S.overlays.forEach((o) => ovVideo(o));
   return true;
 }
 async function openProject(id) {
@@ -328,6 +351,10 @@ async function openProject(id) {
     els.preview.height = rec.res.h;
   }
   if (rec.exportOpts) S.exportOpts = rec.exportOpts;
+  S.overlays = await hydrateOverlays(rec);
+  S.selOverlay = null;
+  ovVideos.clear();
+  S.overlays.forEach((o) => ovVideo(o));
   try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
   showEditor();
   renderAll();
@@ -339,6 +366,9 @@ function newProject() {
   S.projName = 'مشروع جديد';
   S.clips = [];
   S.selectedId = null;
+  S.overlays = [];
+  S.selOverlay = null;
+  ovVideos.clear();
   S.playhead = 0;
   S.undo = [];
   try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
@@ -424,6 +454,94 @@ loadFonts();
 els.video.addEventListener('seeked', () => { if (S.scrubbing) drawPreview(); });
 window.addEventListener('pagehide', () => { if (S.clips.length) { clearTimeout(saveT); saveProject(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.clips.length) saveProject(); });
+
+/* ============ طبقات (overlays) ============ */
+const ovVideos = new Map();
+function ovDur(o) { return Math.max(0.1, (o.out - o.in) / (o.speed || 1)); }
+function ovVideo(o) {
+  let v = ovVideos.get(o.id);
+  if (!v) {
+    v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
+    v.src = o.url;
+    ovVideos.set(o.id, v);
+  }
+  return v;
+}
+function activeOverlays(t) {
+  return S.overlays.filter((o) => t >= o.at - 0.02 && t < o.at + ovDur(o) - 0.02);
+}
+function syncOverlayVideos(t, playing) {
+  if (!S.overlays.length) return;
+  const act = new Set(activeOverlays(t).map((o) => o.id));
+  for (const o of S.overlays) {
+    const v = ovVideo(o);
+    if (!act.has(o.id)) { if (!v.paused) { try { v.pause(); } catch (e) {} } continue; }
+    const want = clamp(t - o.at + o.in, o.in, Math.max(o.in, o.out - 0.05));
+    if (playing) {
+      if (Math.abs(v.currentTime - want) > 0.3) { try { v.currentTime = want; } catch (e) {} }
+      if (v.paused) { try { const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {} }
+    } else {
+      if (!v.paused) { try { v.pause(); } catch (e) {} }
+      if (Math.abs(v.currentTime - want) > 0.02) { try { v.currentTime = want; } catch (e) {} }
+    }
+  }
+}
+function drawOverlays(ctx, t, W, H) {
+  const list = activeOverlays(t);
+  for (const o of list) {
+    const v = ovVideo(o);
+    if (v.readyState < 2 || !v.videoWidth) continue;
+    const tr = o.transform || { scale: 100, x: 0, y: 0, rot: 0 };
+    const sc = (tr.scale || 100) / 100;
+    const fit = Math.min(W / v.videoWidth, H / v.videoHeight);
+    const dw = v.videoWidth * fit * sc, dh = v.videoHeight * fit * sc;
+    ctx.save();
+    ctx.globalAlpha = o.opacity == null ? 1 : o.opacity;
+    ctx.translate(W / 2 + (tr.x || 0) / 100 * W, H / 2 + (tr.y || 0) / 100 * H);
+    if (tr.rot) ctx.rotate(tr.rot * Math.PI / 180);
+    try { ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh); } catch (e) {}
+    ctx.restore();
+  }
+}
+async function importOverlays(files) {
+  const list = Array.from(files || []).filter((f) => (f.type && f.type.startsWith('video/')) || /\.(mp4|mov|webm|m4v)$/i.test(f.name || ''));
+  if (!list.length) { toast('اختار ملف فيديو'); return; }
+  if (!S.clips.length) { toast('ضيف فيديو أساسي الأول'); return; }
+  const at = clamp(S.playhead, 0, Math.max(0, totalDuration()));
+  for (const f of list) {
+    const url = URL.createObjectURL(f);
+    const meta = await probe(url);
+    if (!meta) { URL.revokeObjectURL(url); continue; }
+    const o = {
+      id: 'o' + Math.random().toString(36).slice(2, 9), name: f.name, url, file: f,
+      at, duration: meta.duration, in: 0, out: meta.duration, speed: 1,
+      w: meta.w, h: meta.h, thumb: meta.thumb, opacity: 1,
+      transform: { scale: 100, x: 0, y: 0, rot: 0 },
+    };
+    S.overlays.push(o);
+    ovVideo(o);
+  }
+  S.selOverlay = S.overlays[S.overlays.length - 1] ? S.overlays[S.overlays.length - 1].id : null;
+  renderAll();
+  toast('اتضافت طبقة');
+}
+function selectOverlay(id) {
+  S.selOverlay = id;
+  if (els.laneOver) $$('.tlo', els.laneOver).forEach((el) => el.classList.toggle('sel', el.dataset.id === id));
+  syncOverlayVideos(S.playhead, false);
+  drawPreview();
+}
+function deleteOverlay() {
+  const o = S.overlays.find((x) => x.id === S.selOverlay);
+  if (!o) return;
+  pushUndo();
+  S.overlays = S.overlays.filter((x) => x.id !== o.id);
+  ovVideos.delete(o.id);
+  S.selOverlay = null;
+  renderAll();
+  toast('اتشالت الطبقة');
+}
 
 /* ============ rendering ============ */
 const FONT_FAMILIES = ['Cairo', 'Tajawal', 'Almarai', 'Amiri', 'Rubik', 'Changa', 'El Messiri', 'Reem Kufi', 'Baloo Bhaijaan 2', 'Noto Kufi Arabic', 'Noto Naskh Arabic',
@@ -569,6 +687,7 @@ function drawPreview() {
   }
   const local = Math.max(0, S.playhead - projectStart(idx));
   drawFrame(pctx, els.video, clip, local, S.res.w, S.res.h);
+  drawOverlays(pctx, S.playhead, S.res.w, S.res.h);
   if (S.textSel) {
     const sel = clip.texts.find((t) => t.id === S.textSel);
     if (sel && local >= sel.start - 0.02 && local <= sel.end + 0.02) {
@@ -738,9 +857,24 @@ function renderTimeline() {
       '<canvas data-clip="' + c.id + '"></canvas></div>';
   }).join('');
   renderTextLane();
+  renderOverLane();
   drawWaves();
   followPlayhead();
   placePlayhead();
+}
+
+function renderOverLane() {
+  const lane = els.laneOver;
+  if (!lane) return;
+  lane.classList.toggle('on', S.overlays.length > 0);
+  lane.innerHTML = S.overlays.map((o) => {
+    const left = o.at * PPS, w = Math.max(22, ovDur(o) * PPS);
+    return '<div class="tlo' + (o.id === S.selOverlay ? ' sel' : '') + '" data-id="' + o.id + '" style="left:' + left.toFixed(1) + 'px;width:' + w.toFixed(1) + 'px"><span></span></div>';
+  }).join('');
+  $$('.tlo', lane).forEach((el) => {
+    const o = S.overlays.find((x) => x.id === el.dataset.id);
+    if (o) el.querySelector('span').textContent = o.name || 'طبقة';
+  });
 }
 
 function renderTextLane() {
@@ -812,6 +946,8 @@ function renderAll() {
 
 function selectClip(id) {
   S.selectedId = id;
+  S.selOverlay = null;
+  if (els.laneOver) $$('.tlo', els.laneOver).forEach((el) => el.classList.remove('sel'));
   if (els.laneVideo) $$('.tlc', els.laneVideo).forEach((el) => el.classList.toggle('sel', el.dataset.id === id));
   if (els.laneAudio) $$('.tla', els.laneAudio).forEach((el) => el.classList.toggle('sel', el.dataset.id === id));
 }
@@ -934,6 +1070,7 @@ function loop(token) {
     return;
   }
   S.playhead = projectStart(S.activeIndex) + (ct - clip.in) / clip.speed;
+  syncOverlayVideos(S.playhead, true);
   drawPreview();
   updateTimeUI();
   requestAnimationFrame(() => loop(token));
@@ -976,6 +1113,7 @@ async function seekToProject(t) {
     applyGain(clip);
     await seekVideo(clip.in + (S.playhead - projectStart(idx)) * clip.speed);
   }
+  syncOverlayVideos(S.playhead, false);
   drawPreview();
   updateTimeUI();
 }
@@ -1033,6 +1171,7 @@ function splitAtPlayhead() {
 }
 
 function deleteClip() {
+  if (S.selOverlay && S.overlays.some((o) => o.id === S.selOverlay)) { deleteOverlay(); return; }
   const c = requireClip();
   if (!c) return;
   pushUndo();
@@ -1620,6 +1759,8 @@ async function exportVideo() {
           if (S.cancelExport) { resolve(); return; }
           const tClip = Math.max(0, (els.video.currentTime - clip.in) / clip.speed);
           drawFrame(ctx, els.video, clip, tClip, W, H);
+          const tProj = doneTime + tClip;
+          if (S.overlays.length) { syncOverlayVideos(tProj, true); drawOverlays(ctx, tProj, W, H); }
           const pct = clamp(((doneTime + Math.min(tClip, clipLen)) / total) * 100, 0, 100);
           $('#expFill').style.width = pct + '%';
           $('#expPct').textContent = Math.round(pct) + '%';
@@ -1675,6 +1816,11 @@ async function exportVideo() {
 
 /* ============ wire up ============ */
 async function init() {
+  const ovInputEl = $('#ovInput');
+  if (ovInputEl) ovInputEl.addEventListener('change', async (e) => {
+    await importOverlays(e.target.files);
+    e.target.value = '';
+  });
   els.fileInput.addEventListener('change', async (e) => {
     await importFiles(e.target.files);
     e.target.value = '';
@@ -1758,6 +1904,45 @@ async function init() {
       followPlayhead(true);
     }
   }, { passive: false });
+
+  // مسار الطبقات: اختيار + سحب لتغيير وقت الظهور
+  let oDrag = null;
+  const laneOverEl = els.laneOver;
+  if (laneOverEl) {
+    laneOverEl.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest('.tlo');
+      if (!el) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const o = S.overlays.find((x) => x.id === el.dataset.id);
+      if (!o) return;
+      selectOverlay(o.id);
+      oDrag = { o, x0: e.clientX, at0: o.at, el, moved: false };
+      document.addEventListener('pointermove', oMove);
+      document.addEventListener('pointerup', oEnd);
+      document.addEventListener('pointercancel', oEnd);
+    });
+    function oMove(e) {
+      if (!oDrag) return;
+      const dx = (e.clientX - oDrag.x0) / PPS;
+      if (!oDrag.moved && Math.abs(e.clientX - oDrag.x0) < 4) return;
+      if (!oDrag.moved) { oDrag.moved = true; pushUndo(); }
+      oDrag.o.at = clamp(oDrag.at0 + dx, 0, Math.max(0, totalDuration() - 0.2));
+      oDrag.el.style.left = (oDrag.o.at * PPS).toFixed(1) + 'px';
+      S.playhead = clamp(oDrag.o.at + 0.05, 0, totalDuration());
+      updateTimeUI();
+      drawPreview();
+    }
+    function oEnd() {
+      document.removeEventListener('pointermove', oMove);
+      document.removeEventListener('pointerup', oEnd);
+      document.removeEventListener('pointercancel', oEnd);
+      if (!oDrag) return;
+      const moved = oDrag.moved;
+      oDrag = null;
+      if (moved) { scheduleSave(); seekToProject(S.playhead); toast('اتغيّر وقت الطبقة'); }
+    }
+  }
 
   // مسار النص: سحب المقطع نفسه أو أطرافه
   let tDrag = null;
@@ -1961,13 +2146,17 @@ async function init() {
     return clamp(S.playhead - projectStart(i), 0, clipDur(S.clips[i]));
   }
   function paintPanel() {
-    const c = selectedClip();
+    const c = selTarget();
     if (!c) return;
     const t = clipLocalTime();
-    const vals = {
-      scale: propAt(c, 'scale', t, 100), x: propAt(c, 'x', t, 0),
-      y: propAt(c, 'y', t, 0), rot: propAt(c, 'rot', t, 0),
-    };
+    const isOv = !!c.transform && !c.kf;
+    const tr = c.transform || {};
+    const vals = isOv
+      ? { scale: tr.scale || 100, x: tr.x || 0, y: tr.y || 0, rot: tr.rot || 0 }
+      : {
+        scale: propAt(c, 'scale', t, 100), x: propAt(c, 'x', t, 0),
+        y: propAt(c, 'y', t, 0), rot: propAt(c, 'rot', t, 0),
+      };
     $('#rngScale').value = Math.round(vals.scale);
     $('#rngX').value = Math.round(vals.x);
     $('#rngY').value = Math.round(vals.y);
@@ -2000,7 +2189,21 @@ async function init() {
           '<i>' + Math.round(x.v) + '</i><em>×</em></button>').join('')
       : '<div class="kfhint">مفيش keyframes لسه.</div>';
   }
+  function selTarget() {
+    if (S.selOverlay) {
+      const o = S.overlays.find((x) => x.id === S.selOverlay);
+      if (o) return o;
+    }
+    return selectedClip();
+  }
   function setProp(k, v) {
+    const ov = S.selOverlay ? S.overlays.find((x) => x.id === S.selOverlay) : null;
+    if (ov) {
+      if (!ov.transform) ov.transform = { scale: 100, x: 0, y: 0, rot: 0 };
+      ov.transform[k] = v;
+      scheduleSave(); drawPreview(); paintPanel();
+      return;
+    }
     const c = selectedClip();
     if (!c) return;
     const t = clipLocalTime();
@@ -2076,7 +2279,7 @@ async function init() {
   $$('.tlbtn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const a2 = btn.dataset.tl;
-      if (a2 === 'panel') { if (!selectedClip()) { toast('اختار مقطع الأول'); return; } paintPanel(); openSheet('#sheetClip'); }
+      if (a2 === 'panel') { if (!selTarget()) { toast('اختار مقطع الأول'); return; } paintPanel(); openSheet('#sheetClip'); }
       else if (a2 === 'text') openText();
       else if (a2 === 'split') splitAtPlayhead();
       else if (a2 === 'del') deleteClip();
@@ -2084,6 +2287,7 @@ async function init() {
       else if (a2 === 'trim') openTrim();
       else if (a2 === 'speed') openSpeed();
       else if (a2 === 'vol') openVol();
+      else if (a2 === 'layer') { const ov = $('#ovInput'); if (ov) ov.click(); }
       else if (a2 === 'reverse') reverseClip();
       else if (a2 === 'freeze') freezeFrame();
       else if (a2 === 'add') els.fileInput.click();
@@ -2292,6 +2496,7 @@ async function init() {
     reverseClip, freezeFrame,
     drawTextHandles,
     placePlayhead, timeAtX, scrubTo,
+    importOverlays, selectOverlay, deleteOverlay, drawOverlays, syncOverlayVideos, renderOverLane,
     openTextEdit,
   };
 }
