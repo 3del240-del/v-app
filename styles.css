@@ -154,3 +154,6 @@ textarea{
 .ok{color:#25d366;font-weight:800}
 
 #video{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+
+.save-state{font-size:11px;color:#25d366;opacity:0;transition:opacity .25s;margin-inline-end:6px}
+.save-state.show{opacity:1}

@@ -161,7 +161,7 @@ async function importFiles(files) {
     const meta = await probe(url);
     if (!meta) { URL.revokeObjectURL(url); toast('مش قادر أقرا ' + f.name); continue; }
     S.clips.push({
-      id: uid(), name: f.name, url,
+      id: uid(), name: f.name, url, file: f,
       duration: meta.duration, w: meta.w, h: meta.h, thumb: meta.thumb,
       in: 0, out: meta.duration, speed: 1, volume: 1, muted: false, texts: [],
     });
@@ -185,6 +185,80 @@ function setResolutionFrom(clip) {
   els.preview.width = w;
   els.preview.height = h;
 }
+
+/* ============ حفظ تلقائي (IndexedDB) ============ */
+const DB_NAME = 'v-app-db', DB_VER = 1, STORE = 'project', KEY = 'current';
+let saveT = null, dbP = null;
+function db() {
+  if (dbP) return dbP;
+  dbP = new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, DB_VER);
+    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }).catch(() => null);
+  return dbP;
+}
+function plainClip(c) {
+  return { id: c.id, name: c.name, duration: c.duration, w: c.w, h: c.h, thumb: c.thumb,
+    in: c.in, out: c.out, speed: c.speed, volume: c.volume, muted: c.muted,
+    texts: JSON.parse(JSON.stringify(c.texts || [])), file: c.file };
+}
+async function saveProject() {
+  if (!S.clips.length) return;
+  const d = await db(); if (!d) return;
+  const data = { savedAt: Date.now(), clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res };
+  await new Promise((res) => {
+    try {
+      const tx = d.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(data, KEY);
+      tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
+    } catch (e) { res(); }
+  });
+  const st = document.getElementById('saveState');
+  if (st) { st.textContent = 'محفوظ ✓'; st.classList.add('show'); setTimeout(() => st.classList.remove('show'), 1600); }
+}
+function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveProject, 800); }
+async function restoreProject() {
+  const d = await db(); if (!d) return false;
+  const data = await new Promise((res) => {
+    try {
+      const tx = d.transaction(STORE, 'readonly');
+      const rq = tx.objectStore(STORE).get(KEY);
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+    } catch (e) { res(null); }
+  });
+  if (!data || !Array.isArray(data.clips) || !data.clips.length) return false;
+  const out = [];
+  for (const c of data.clips) {
+    if (!c || !c.file) continue;
+    const url = URL.createObjectURL(c.file);
+    const meta = await probe(url);
+    if (!meta) { URL.revokeObjectURL(url); continue; }
+    out.push(Object.assign({}, c, {
+      url, w: meta.w || c.w, h: meta.h || c.h,
+      duration: meta.duration || c.duration, thumb: meta.thumb || c.thumb,
+    }));
+  }
+  if (!out.length) return false;
+  S.clips = out;
+  S.selectedId = out.some((c) => c.id === data.selectedId) ? data.selectedId : out[0].id;
+  if (data.res && data.res.w && data.res.h) {
+    S.res = { w: data.res.w, h: data.res.h };
+    els.preview.width = data.res.w;
+    els.preview.height = data.res.h;
+  }
+  return true;
+}
+async function clearProject() {
+  const d = await db(); if (!d) return;
+  await new Promise((res) => {
+    try { const tx = d.transaction(STORE, 'readwrite'); tx.objectStore(STORE).delete(KEY); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
+  });
+}
+window.addEventListener('pagehide', () => { if (S.clips.length) { clearTimeout(saveT); saveProject(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && S.clips.length) saveProject(); });
 
 /* ============ rendering ============ */
 function wrapLines(ctx, text, maxW) {
@@ -286,6 +360,7 @@ function renderAll() {
   els.exportBtn.disabled = !S.clips.length || S.exporting;
   els.empty.style.display = S.clips.length ? 'none' : 'grid';
   drawPreview();
+  if (S.clips.length) scheduleSave();
 }
 
 function selectClip(id) {
@@ -698,6 +773,8 @@ async function exportVideo() {
   S.exporting = true;
   S.cancelExport = false;
   els.exportBtn.disabled = true;
+  let wakeLock = null;
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
   ensureAudio();
   if (audioCtx && audioCtx.state === 'suspended') { try { await audioCtx.resume(); } catch (e) {} }
   if (monitorGain) monitorGain.gain.value = 0;
@@ -791,6 +868,7 @@ async function exportVideo() {
     closeSheets();
     toast('التصدير وقع: ' + (err && err.message ? err.message : 'خطأ'));
   } finally {
+    try { if (wakeLock) await wakeLock.release(); } catch (e) {}
     try { els.video.pause(); } catch (e) {}
     S.exporting = false;
     els.exportBtn.disabled = !S.clips.length;
@@ -800,7 +878,7 @@ async function exportVideo() {
 }
 
 /* ============ wire up ============ */
-function init() {
+async function init() {
   els.fileInput.addEventListener('change', async (e) => {
     await importFiles(e.target.files);
     e.target.value = '';
@@ -913,10 +991,13 @@ function init() {
     });
   }
 
+  const hadProject = await restoreProject();
   renderAll();
+  if (hadProject) toast('رجّعت آخر مشروع محفوظ');
   window.__V = {
     state: S, importFiles, exportVideo, splitAtPlayhead, seekToProject,
     totalDuration, lastExport: null, lastExportBlob: null, drawPreview, addText, setSpeed,
+    saveProject, restoreProject, clearProject,
   };
 }
 
