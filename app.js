@@ -2958,8 +2958,21 @@ async function init() {
   // service worker
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        try { reg.update(); } catch (e) {}
+      }).catch(() => {});
     });
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloaded) return;
+      reloaded = true;
+      try {
+        if (sessionStorage.getItem('v-sw-reloaded') === '1') return;
+        sessionStorage.setItem('v-sw-reloaded', '1');
+      } catch (e) {}
+      setTimeout(() => { window.location.reload(); }, 120);
+    });
+    setTimeout(() => { try { sessionStorage.removeItem('v-sw-reloaded'); } catch (e) {} }, 6000);
   }
 
   const hadProject = await restoreProject();
