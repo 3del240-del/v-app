@@ -192,6 +192,7 @@ async function importFiles(files) {
       duration: meta.duration, w: meta.w, h: meta.h, thumb: meta.thumb,
       in: 0, out: meta.duration, speed: 1, volume: 1, muted: false, texts: [], peaks: null,
       transform: { scale: 100, x: 0, y: 0, rot: 0 }, kf: { scale: [], x: [], y: [], rot: [] },
+      color: { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 },
     });
     analyzeAudio(f).then((pk) => { if (pk) { S.clips[S.clips.length - 1].peaks = pk; renderTimeline(); } });
   }
@@ -233,7 +234,8 @@ function plainClip(c) {
     in: c.in, out: c.out, speed: c.speed, volume: c.volume, muted: c.muted,
     texts: JSON.parse(JSON.stringify(c.texts || [])), peaks: c.peaks || null, file: c.file,
     transform: c.transform || { scale: 1, x: 0, y: 0, rot: 0 },
-    kf: c.kf || { scale: [], x: [], y: [], rot: [] } };
+    kf: c.kf || { scale: [], x: [], y: [], rot: [] },
+    color: c.color || { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 } };
 }
 async function saveProject() {
   const d = await db(); if (!d) return;
@@ -463,12 +465,25 @@ function drawFrame(ctx, video, clip, clipTime, W, H) {
     const px = propAt(clip, 'x', clipTime, 0) / 100 * W;
     const py = propAt(clip, 'y', clipTime, 0) / 100 * H;
     const rot = propAt(clip, 'rot', clipTime, 0) * Math.PI / 180;
+    const col = clip.color || { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 };
+    let filt = 'brightness(' + (col.bright / 100) + ') contrast(' + (col.contrast / 100) + ') saturate(' + (col.sat / 100) + ')';
+    if (col.temp > 0) filt += ' sepia(' + (col.temp / 130) + ') saturate(' + (1 + col.temp / 180) + ')';
+    else if (col.temp < 0) filt += ' hue-rotate(' + (Math.abs(col.temp) * 0.5) + 'deg) saturate(' + (1 + Math.abs(col.temp) / 240) + ')';
     ctx.save();
     ctx.translate(W / 2 + px, H / 2 + py);
     if (rot) ctx.rotate(rot);
     if (sc !== 1) ctx.scale(sc, sc);
+    ctx.filter = filt;
     ctx.drawImage(video, -dw / 2, -dh / 2, dw, dh);
+    ctx.filter = 'none';
     ctx.restore();
+    if (col.vig > 0) {
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.max(W, H) * 0.72);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, 'rgba(0,0,0,' + (col.vig / 100 * 0.85).toFixed(3) + ')');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
   }
   if (!clip) return;
   for (const tx of clip.texts) {
@@ -1218,6 +1233,17 @@ async function init() {
     $('#valX').textContent = Math.round(vals.x);
     $('#valY').textContent = Math.round(vals.y);
     $('#valRot').textContent = Math.round(vals.rot) + '\u00b0';
+    const col = c.color || { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 };
+    $('#rngBright').value = Math.round(col.bright);
+    $('#rngContrast').value = Math.round(col.contrast);
+    $('#rngSat').value = Math.round(col.sat);
+    $('#rngTemp').value = Math.round(col.temp);
+    $('#rngVig').value = Math.round(col.vig);
+    $('#valBright').textContent = Math.round(col.bright) + '%';
+    $('#valContrast').textContent = Math.round(col.contrast) + '%';
+    $('#valSat').textContent = Math.round(col.sat) + '%';
+    $('#valTemp').textContent = Math.round(col.temp);
+    $('#valVig').textContent = Math.round(col.vig);
     const list = [];
     KF_KEYS.forEach((k) => {
       const arr = (c.kf && c.kf[k]) || [];
@@ -1267,6 +1293,20 @@ async function init() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', () => setProp(k, parseFloat(el.value)));
   });
+  [['rngBright', 'bright'], ['rngContrast', 'contrast'], ['rngSat', 'sat'], ['rngTemp', 'temp'], ['rngVig', 'vig']].forEach(([id, k]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const c = selectedClip();
+      if (!c) return;
+      if (!c.color) c.color = { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 };
+      c.color[k] = parseFloat(el.value);
+      scheduleSave();
+      drawPreview();
+      paintPanel();
+    });
+  });
+
   const kfList = document.getElementById('kfList');
   if (kfList) kfList.addEventListener('click', (e) => {
     const chip = e.target.closest('.kfchip');
@@ -1286,6 +1326,7 @@ async function init() {
     pushUndo();
     c.transform = { scale: 100, x: 0, y: 0, rot: 0 };
     c.kf = { scale: [], x: [], y: [], rot: [] };
+    c.color = { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 };
     drawPreview(); paintPanel(); scheduleSave();
   });
 

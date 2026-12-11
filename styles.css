@@ -291,3 +291,5 @@ textarea:focus{outline:none;border-color:var(--accent)}
   border-radius:8px;padding:6px 9px;font-size:11.5px;color:var(--txt)}
 .kfchip i{font-style:normal;color:var(--accent);font-weight:700}
 .kfchip em{font-style:normal;color:var(--danger);font-weight:700}
+
+.secline{margin:18px 0 4px;font-size:12px;font-weight:700;color:var(--dim2);border-top:1px solid var(--line);padding-top:12px}
