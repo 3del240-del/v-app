@@ -1717,14 +1717,16 @@ async function init() {
     const moved = drag.moved;
     drag = null;
     S.scrubbing = false;
-    const t = (moved && e && e.clientX) ? timeAtX(e.clientX) : S.playhead;
+    const t = (e && typeof e.clientX === 'number' && isFinite(e.clientX)) ? timeAtX(e.clientX) : S.playhead;
     seekToProject(clamp(t, 0, Math.max(0, totalDuration())));
     renderTimeline();
   }
   els.tl.addEventListener('pointerdown', (e) => {
     if (S.exporting) return;
-    const card = e.target.closest('.tlc, .tla, .tlt');
-    if (card && card.dataset.id) return;
+    const tlt = e.target.closest('.tlt');
+    if (tlt && tlt.dataset.id) return;
+    const card = e.target.closest('.tlc, .tla');
+    if (card && card.dataset.id) selectClip(card.dataset.id);
     drag = { x0: e.clientX, moved: false };
     S.scrubbing = true;
     try { els.tl.setPointerCapture(e.pointerId); } catch (err) {}
