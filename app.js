@@ -2579,6 +2579,29 @@ async function init() {
     drawPreview(); paintPanel(); scheduleSave();
   });
 
+  // سحب شريط الأدوات أفقياً (بديل مضمون للسكرول باللمس)
+  const barEl = document.getElementById('tlbar');
+  if (barEl) {
+    let bDrag = null, bMoved = false;
+    barEl.addEventListener('pointerdown', (e) => {
+      bDrag = { x: e.clientX, sl: barEl.scrollLeft };
+      bMoved = false;
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (!bDrag) return;
+      const dx = e.clientX - bDrag.x;
+      if (!bMoved && Math.abs(dx) < 6) return;
+      bMoved = true;
+      const rtl = getComputedStyle(barEl).direction === 'rtl';
+      barEl.scrollLeft = bDrag.sl + (rtl ? dx : -dx);
+    });
+    document.addEventListener('pointerup', () => { bDrag = null; setTimeout(() => { bMoved = false; }, 60); });
+    document.addEventListener('pointercancel', () => { bDrag = null; bMoved = false; });
+    barEl.addEventListener('click', (e) => {
+      if (bMoved) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+  }
+
   $$('.tlbtn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const a2 = btn.dataset.tl;

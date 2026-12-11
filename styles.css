@@ -248,9 +248,10 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .editview{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
 
 /* ---------- two-lane timeline ---------- */
-.tlbar{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.tlbar{display:flex;flex-wrap:nowrap;justify-content:flex-start;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;touch-action:none;overscroll-behavior-x:contain}
 .tlbar::-webkit-scrollbar{display:none}
-.tlbtn{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 13px;
+.tlbtn{flex:0 0 auto}
+.tlbtn{display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 11px;min-width:64px;
   border-radius:11px;background:var(--panel2);border:1px solid var(--line);font-size:10.5px;color:var(--dim);font-weight:600}
 .tlbtn svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tlbtn:active{background:var(--panel3)}
