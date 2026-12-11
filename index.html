@@ -26,6 +26,7 @@
   <div class="top-actions">
     <button id="undoBtn" class="btn-icon" title="تراجع" aria-label="تراجع"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
     <span class="save-state" id="saveState" aria-live="polite"></span>
+    <button id="expSettingsBtn" class="btn-icon" title="إعدادات التصدير" aria-label="إعدادات التصدير"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></button>
     <button id="exportBtn" class="btn-primary" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span>تصدير</span></button>
   </div>
 </header>
@@ -206,6 +207,35 @@
     <div class="row"><span>المستوى</span><span class="val" id="volLbl">100%</span></div>
     <input type="range" id="volRange" min="0" max="200" step="5" value="100">
     <button class="btn-ghost wide" id="muteBtn">كتم الصوت</button>
+  </div>
+</div>
+
+<!-- إعدادات التصدير -->
+<div class="sheet" id="sheetExport">
+  <div class="sheet-head"><b>إعدادات التصدير</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-body">
+    <div class="row"><span>الدقة</span></div>
+    <div class="chips" id="expRes">
+      <button data-res="480">480p</button>
+      <button data-res="720" class="on">720p</button>
+      <button data-res="1080">1080p</button>
+      <button data-res="1440">2K</button>
+      <button data-res="2160">4K</button>
+    </div>
+    <div class="row"><span>معدل الإطارات</span></div>
+    <div class="chips" id="expFps">
+      <button data-fps="24">24</button>
+      <button data-fps="30" class="on">30</button>
+      <button data-fps="60">60</button>
+    </div>
+    <div class="row"><span>معدل البت</span></div>
+    <div class="chips" id="expRate">
+      <button data-rate="2000000">2 Mbps</button>
+      <button data-rate="4000000" class="on">4 Mbps</button>
+      <button data-rate="8000000">8 Mbps</button>
+      <button data-rate="12000000">12 Mbps</button>
+    </div>
+    <p class="hint">الدقة الأعلى من 1080p على الموبايل بتبطّأ التصدير وبتزوّد حجم الملف بشكل كبير.</p>
   </div>
 </div>
 

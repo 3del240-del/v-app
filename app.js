@@ -41,6 +41,7 @@ const S = {
   cancelExport: false,
   undo: [],
   scrubbing: false,
+  exportOpts: { long: 720, fps: 30, bitrate: 4000000 },
 };
 
 const els = {
@@ -241,7 +242,7 @@ async function saveProject() {
   const d = await db(); if (!d) return;
   if (!S.projectId) S.projectId = 'p' + Date.now().toString(36);
   const data = { id: S.projectId, name: S.projName, savedAt: Date.now(),
-    clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res };
+    clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res, exportOpts: S.exportOpts };
   await new Promise((res) => {
     try {
       const tx = d.transaction(STORE, 'readwrite');
@@ -324,6 +325,7 @@ async function openProject(id) {
     els.preview.width = rec.res.w;
     els.preview.height = rec.res.h;
   }
+  if (rec.exportOpts) S.exportOpts = rec.exportOpts;
   try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
   showEditor();
   renderAll();
@@ -1047,6 +1049,16 @@ function extFor(mime) {
   return mime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
 }
 
+function exportSize() {
+  const ar = (S.res.w || 9) / (S.res.h || 16);
+  const long = S.exportOpts.long || 720;
+  let w, h;
+  if (ar >= 1) { w = long; h = Math.round(long / ar); }
+  else { h = long; w = Math.round(long * ar); }
+  w -= w % 2; h -= h % 2;
+  return { w: Math.max(2, w), h: Math.max(2, h) };
+}
+
 async function exportVideo() {
   if (!S.clips.length) { toast('ضيف فيديو الأول'); return; }
   if (S.exporting) return;
@@ -1060,7 +1072,7 @@ async function exportVideo() {
   if (audioCtx && audioCtx.state === 'suspended') { try { await audioCtx.resume(); } catch (e) {} }
   if (monitorGain) monitorGain.gain.value = 0;
 
-  const { w: W, h: H } = S.res;
+  const { w: W, h: H } = exportSize();
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d', { alpha: false });
@@ -1072,10 +1084,10 @@ async function exportVideo() {
   let blob = null;
 
   try {
-    const stream = canvas.captureStream(30);
+    const stream = canvas.captureStream(S.exportOpts.fps || 30);
     const hasAudio = S.clips.some((c) => !c.muted && c.volume > 0);
     if (hasAudio && streamDest) streamDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-    const opts = { videoBitsPerSecond: 5000000 };
+    const opts = { videoBitsPerSecond: S.exportOpts.bitrate || 4000000 };
     if (hasAudio) opts.audioBitsPerSecond = 128000;
     if (mime) opts.mimeType = mime;
     rec = new MediaRecorder(stream, opts);
@@ -1392,6 +1404,29 @@ async function init() {
   });
 
   $('#expCancel').addEventListener('click', () => { S.cancelExport = true; });
+
+  const expBtn2 = document.getElementById('expSettingsBtn');
+  if (expBtn2) expBtn2.addEventListener('click', () => {
+    $$('#expRes button').forEach((b2) => b2.classList.toggle('on', +b2.dataset.res === S.exportOpts.long));
+    $$('#expFps button').forEach((b2) => b2.classList.toggle('on', +b2.dataset.fps === S.exportOpts.fps));
+    $$('#expRate button').forEach((b2) => b2.classList.toggle('on', +b2.dataset.rate === S.exportOpts.bitrate));
+    openSheet('#sheetExport');
+  });
+  $$('#expRes button').forEach((b2) => b2.addEventListener('click', () => {
+    S.exportOpts.long = +b2.dataset.res;
+    $$('#expRes button').forEach((x) => x.classList.toggle('on', x === b2));
+    scheduleSave();
+  }));
+  $$('#expFps button').forEach((b2) => b2.addEventListener('click', () => {
+    S.exportOpts.fps = +b2.dataset.fps;
+    $$('#expFps button').forEach((x) => x.classList.toggle('on', x === b2));
+    scheduleSave();
+  }));
+  $$('#expRate button').forEach((b2) => b2.addEventListener('click', () => {
+    S.exportOpts.bitrate = +b2.dataset.rate;
+    $$('#expRate button').forEach((x) => x.classList.toggle('on', x === b2));
+    scheduleSave();
+  }));
 
   $('#newProjBtn').addEventListener('click', newProject);
   $('#backBtn').addEventListener('click', async () => {
