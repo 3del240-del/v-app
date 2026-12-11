@@ -421,6 +421,7 @@ async function clearProject() {
   });
 }
 loadFonts();
+els.video.addEventListener('seeked', () => { if (S.scrubbing) drawPreview(); });
 window.addEventListener('pagehide', () => { if (S.clips.length) { clearTimeout(saveT); saveProject(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.clips.length) saveProject(); });
 
@@ -639,12 +640,45 @@ function tlScrollFor(t) {
   if (!tl) return 0;
   return Math.max(0, t * PPS - tl.clientWidth / 2);
 }
+function placePlayhead() {
+  const tl = els.tl, ph = els.playhead;
+  if (!tl || !ph) return;
+  const x = S.playhead * PPS - tl.scrollLeft;
+  ph.style.left = x.toFixed(1) + 'px';
+  ph.style.opacity = (x < -8 || x > tl.clientWidth + 8) ? '0' : '1';
+}
+
 function followPlayhead(force) {
   const tl = els.tl;
   if (!tl) return;
-  if (!force && S.scrubbing) return;
-  const want = tlScrollFor(S.playhead);
-  if (Math.abs(tl.scrollLeft - want) > 3) tl.scrollLeft = want;
+  if (!force && S.scrubbing) { placePlayhead(); return; }
+  const x = S.playhead * PPS - tl.scrollLeft;
+  const w = tl.clientWidth;
+  if (force || x < w * 0.12 || x > w * 0.88) {
+    tl.scrollLeft = Math.max(0, S.playhead * PPS - w / 2);
+  }
+  placePlayhead();
+}
+
+function timeAtX(clientX) {
+  const r = els.tl.getBoundingClientRect();
+  return clamp((els.tl.scrollLeft + (clientX - r.left)) / PPS, 0, Math.max(0, totalDuration()));
+}
+
+let scrubT = 0;
+async function scrubTo(t) {
+  const idx = clipIndexAt(t);
+  if (idx < 0) { drawPreview(); return; }
+  const clip = S.clips[idx];
+  if (S.activeIndex !== idx) {
+    await loadClip(idx);
+    S.activeIndex = idx;
+    els.video.playbackRate = clip.speed;
+    applyGain(clip);
+  }
+  const local = clamp(t - projectStart(idx), 0, clipDur(clip));
+  try { els.video.currentTime = clip.in + local * clip.speed; } catch (e) {}
+  drawPreview();
 }
 function drawWaves() {
   const cvs = els.laneAudio ? els.laneAudio.querySelectorAll('canvas') : [];
@@ -706,6 +740,7 @@ function renderTimeline() {
   renderTextLane();
   drawWaves();
   followPlayhead();
+  placePlayhead();
 }
 
 function renderTextLane() {
@@ -744,6 +779,7 @@ function layoutTextLane() {
 function updateTimeUI() {
   const total = totalDuration();
   els.timeLabel.textContent = fmt(S.playhead) + ' / ' + fmt(total);
+  placePlayhead();
 }
 
 function updatePlayUI() {
@@ -1657,29 +1693,61 @@ async function init() {
   els.exportBtn.addEventListener('click', exportVideo);
   els.undoBtn.addEventListener('click', doUndo);
 
-  // سحب التايم لاين: المحتوى بيتحرك تحت مؤشر ثابت في النص
+  // التايم لاين: سحب المؤشر + دوسة للنقل الفوري
   let drag = null;
-  els.tl.addEventListener('pointerdown', (e) => {
-    const card = e.target.closest('.tlc, .tla');
-    if (card && card.dataset.id) { selectClip(card.dataset.id); return; }
-    drag = { x: e.clientX, sl: els.tl.scrollLeft };
-    S.scrubbing = true;
-    els.tl.setPointerCapture && els.tl.setPointerCapture(e.pointerId);
-  });
-  els.tl.addEventListener('pointermove', (e) => {
+  function onScrubMove(e) {
     if (!drag) return;
-    els.tl.scrollLeft = drag.sl - (e.clientX - drag.x);
-    S.playhead = tlTimeAtCenter();
-    els.timeLabel.textContent = fmt(S.playhead) + ' / ' + fmt(totalDuration());
-  });
-  const endDrag = () => {
+    const dx = e.clientX - drag.x0;
+    if (!drag.moved && Math.abs(dx) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    const r = els.tl.getBoundingClientRect();
+    if (e.clientX < r.left + 34) els.tl.scrollLeft = Math.max(0, els.tl.scrollLeft - 14);
+    else if (e.clientX > r.right - 34) els.tl.scrollLeft = els.tl.scrollLeft + 14;
+    const t = timeAtX(e.clientX);
+    S.playhead = t;
+    updateTimeUI();
+    const now = performance.now();
+    if (now - scrubT > 70) { scrubT = now; scrubTo(t); }
+  }
+  function onScrubEnd(e) {
+    document.removeEventListener('pointermove', onScrubMove);
+    document.removeEventListener('pointerup', onScrubEnd);
+    document.removeEventListener('pointercancel', onScrubEnd);
     if (!drag) return;
+    const moved = drag.moved;
     drag = null;
     S.scrubbing = false;
-    seekToProject(tlTimeAtCenter());
-  };
-  els.tl.addEventListener('pointerup', endDrag);
-  els.tl.addEventListener('pointercancel', endDrag);
+    const t = (moved && e && e.clientX) ? timeAtX(e.clientX) : S.playhead;
+    seekToProject(clamp(t, 0, Math.max(0, totalDuration())));
+    renderTimeline();
+  }
+  els.tl.addEventListener('pointerdown', (e) => {
+    if (S.exporting) return;
+    const card = e.target.closest('.tlc, .tla, .tlt');
+    if (card && card.dataset.id) return;
+    drag = { x0: e.clientX, moved: false };
+    S.scrubbing = true;
+    try { els.tl.setPointerCapture(e.pointerId); } catch (err) {}
+    document.addEventListener('pointermove', onScrubMove);
+    document.addEventListener('pointerup', onScrubEnd);
+    document.addEventListener('pointercancel', onScrubEnd);
+  });
+  els.tl.addEventListener('scroll', () => { placePlayhead(); });
+
+  const phHit = $('#phHit');
+  if (phHit) {
+    phHit.addEventListener('pointerdown', (e) => {
+      if (S.exporting) return;
+      e.stopPropagation();
+      e.preventDefault();
+      drag = { x0: e.clientX, moved: true };
+      S.scrubbing = true;
+      document.addEventListener('pointermove', onScrubMove);
+      document.addEventListener('pointerup', onScrubEnd);
+      document.addEventListener('pointercancel', onScrubEnd);
+    });
+  }
+
   els.tl.addEventListener('wheel', (e) => {
     if (e.ctrlKey) {
       e.preventDefault();
@@ -2221,6 +2289,7 @@ async function init() {
     renderTimeline, renderTextLane, textBox, hitText, selectText,
     reverseClip, freezeFrame,
     drawTextHandles,
+    placePlayhead, timeAtX, scrubTo,
     openTextEdit,
   };
 }
