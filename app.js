@@ -1083,12 +1083,19 @@ function applyTrimLive() {
 /* --- text --- */
 let textTarget = null;
 let textEdit = { y: 0.5, color: '#ffffff', font: 'Cairo' };
+let textMode = 'add';
 
 function openText() {
   const c = requireClip();
   if (!c) return;
   textTarget = c;
+  textMode = 'add';
   const d = clipDur(c);
+  const titleEl = $('#textSheetTitle');
+  if (titleEl) titleEl.textContent = 'نص';
+  $('#textApply').hidden = false;
+  const delBtn0 = $('#textDelete');
+  if (delBtn0) delBtn0.hidden = true;
   $('#textInput').value = '';
   const sR = $('#textStart'), eR = $('#textEnd');
   sR.min = 0; sR.max = d.toFixed(2); sR.value = 0;
@@ -1097,6 +1104,39 @@ function openText() {
   renderTextList();
   openSheet('#sheetText');
 }
+function openTextEdit(tx) {
+  const cl = S.clips.find((x) => (x.texts || []).some((t) => t.id === tx.id));
+  if (!cl) return;
+  const idx = S.clips.indexOf(cl);
+  textTarget = cl;
+  textMode = 'edit';
+  S.textSel = tx.id;
+  S.selectedId = cl.id;
+  const d = clipDur(cl);
+  const sR = $('#textStart'), eR = $('#textEnd');
+  sR.min = 0; sR.max = d.toFixed(2); sR.value = Math.min(tx.start, d).toFixed(2);
+  eR.min = 0; eR.max = d.toFixed(2); eR.value = Math.min(tx.end, d).toFixed(2);
+  $('#textInput').value = tx.text;
+  $('#textSize').value = tx.size;
+  textEdit = { y: tx.y, color: tx.color, font: tx.font || 'Cairo' };
+  $$('#textPos button').forEach((b) => b.classList.toggle('on', Math.abs(parseFloat(b.dataset.y) - tx.y) < 0.12));
+  $$('#textColor button').forEach((b) => b.classList.toggle('on', b.dataset.color === tx.color));
+  $$('#fontList button').forEach((b) => b.classList.toggle('on', b.dataset.font === (tx.font || 'Cairo')));
+  const cpE = $('#textColorPick');
+  if (cpE && /^#[0-9a-f]{6}$/i.test(tx.color || '')) cpE.value = tx.color;
+  const titleEl = $('#textSheetTitle');
+  if (titleEl) titleEl.textContent = 'تعديل النص';
+  $('#textApply').hidden = true;
+  const delBtn = $('#textDelete');
+  if (delBtn) delBtn.hidden = false;
+  syncTextLabels();
+  renderTextList();
+  openSheet('#sheetText');
+  seekToProject(projectStart(idx) + Math.max(0, Math.min(tx.start + 0.02, clipDur(cl) - 0.02)));
+  renderTextLane();
+  drawPreview();
+}
+
 function syncTextLabels() {
   $('#textStartLbl').textContent = fmtP(parseFloat($('#textStart').value));
   $('#textEndLbl').textContent = fmtP(parseFloat($('#textEnd').value));
@@ -1115,6 +1155,7 @@ function renderTextList() {
     el.addEventListener('click', (ev) => {
       if (ev.target.tagName === 'BUTTON') return;
       selectText(t);
+      openTextEdit(t);
     });
     el.querySelector('button').addEventListener('click', () => {
       pushUndo();
@@ -1665,6 +1706,8 @@ async function init() {
       selectClip(cl.id);
       renderTextLane();
       const idx = S.clips.indexOf(cl);
+      const wasSel = S.textSel === tx.id;
+      if (wasSel) { openTextEdit(tx); return; }
       const lt = tx.start;
       seekToProject(projectStart(idx) + lt + 0.02);
       const mode = e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'move';
@@ -1770,8 +1813,9 @@ async function init() {
       if (S.textSel) { S.textSel = null; drawPreview(); renderTextLane(); }
       return;
     }
+    const wasSel = S.textSel === hit.id;
     S.textSel = hit.id;
-    g = { mode: 'move', t: hit, p0: pt, fx: textX(hit), fy: hit.y };
+    g = { mode: 'move', t: hit, p0: pt, fx: textX(hit), fy: hit.y, wasSel, moved: false, t0: Date.now() };
     e.preventDefault();
     renderTextLane();
     drawPreview();
@@ -1794,6 +1838,7 @@ async function init() {
     const pt = canvasPt(e);
     if (g.mode === 'move') {
       const dx = (pt.x - g.p0.x) / S.res.w, dy = (pt.y - g.p0.y) / S.res.h;
+      if (Math.abs(pt.x - g.p0.x) > S.res.w * 0.01 || Math.abs(pt.y - g.p0.y) > S.res.h * 0.01) g.moved = true;
       const bx = textBox(pctx, t, S.res.w, S.res.h);
       const hx = bx.w / 2 / S.res.w, hy = bx.h / 2 / S.res.h;
       t.x = clamp(g.fx + dx, Math.min(0.5, hx), Math.max(0.5, 1 - hx));
@@ -1821,9 +1866,12 @@ async function init() {
       document.removeEventListener('pointercancel', pEnd);
       if (!g) return;
       const mode = g.mode;
+      const tapSel = g.wasSel && !g.moved && (Date.now() - g.t0) < 500;
+      const tapText = g.t;
       g = null;
       scheduleSave();
       renderTextLane();
+      if (tapSel) { openTextEdit(tapText); return; }
       if (mode === 'move') toast('اتظبط مكان النص');
       else if (mode === 'scale') toast('اتغيّر حجم النص');
       else if (mode === 'rotate') toast('اتغيّر دوران النص');
@@ -1999,8 +2047,33 @@ async function init() {
     textEdit.size = v;
     styleSelected('size', v);
   });
-  $('#textStart').addEventListener('input', syncTextLabels);
-  $('#textEnd').addEventListener('input', syncTextLabels);
+  $('#textInput').addEventListener('input', () => {
+    if (textMode !== 'edit' || !S.textSel) return;
+    const t = textTarget && textTarget.texts.find((x) => x.id === S.textSel);
+    if (!t) return;
+    t.text = $('#textInput').value;
+    renderTextLane();
+    drawPreview();
+    scheduleSave();
+  });
+  $('#textStart').addEventListener('input', () => {
+    syncTextLabels();
+    if (textMode !== 'edit' || !S.textSel || !textTarget) return;
+    const t = textTarget.texts.find((x) => x.id === S.textSel);
+    if (!t) return;
+    const v = parseFloat($('#textStart').value);
+    t.start = Math.min(v, t.end - 0.2);
+    renderTextLane(); drawPreview(); scheduleSave();
+  });
+  $('#textEnd').addEventListener('input', () => {
+    syncTextLabels();
+    if (textMode !== 'edit' || !S.textSel || !textTarget) return;
+    const t = textTarget.texts.find((x) => x.id === S.textSel);
+    if (!t) return;
+    const v = parseFloat($('#textEnd').value);
+    t.end = Math.max(v, t.start + 0.2);
+    renderTextLane(); drawPreview(); scheduleSave();
+  });
   $$('#textPos button').forEach((b) => b.addEventListener('click', () => {
     textEdit.y = parseFloat(b.dataset.y);
     $$('#textPos button').forEach((x) => x.classList.toggle('on', x === b));
@@ -2028,6 +2101,16 @@ async function init() {
     else toast('اتغيّر الخط');
   }));
   $('#textApply').addEventListener('click', addText);
+  const delBtn2 = $('#textDelete');
+  if (delBtn2) delBtn2.addEventListener('click', () => {
+    if (!textTarget || !S.textSel) return;
+    pushUndo();
+    textTarget.texts = textTarget.texts.filter((x) => x.id !== S.textSel);
+    S.textSel = null;
+    closeSheets();
+    renderAll();
+    toast('اتحذف النص');
+  });
 
   $$('#speedChips button').forEach((b) => b.addEventListener('click', () => setSpeed(parseFloat(b.dataset.s))));
 
@@ -2138,6 +2221,7 @@ async function init() {
     renderTimeline, renderTextLane, textBox, hitText, selectText,
     reverseClip, freezeFrame,
     drawTextHandles,
+    openTextEdit,
   };
 }
 

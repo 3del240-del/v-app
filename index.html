@@ -165,7 +165,7 @@
 
 <!-- نص -->
 <div class="sheet" id="sheetText">
-  <div class="sheet-head"><b>نص</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-head"><b id="textSheetTitle">نص</b><button class="sheet-close" data-close>تم</button></div>
   <div class="sheet-body">
     <textarea id="textInput" rows="2" placeholder="اكتب النص هنا"></textarea>
     <div class="row"><span>الحجم</span><span class="val" id="textSizeLbl">8</span></div>
@@ -190,6 +190,7 @@
     <div class="row"><span>لحد</span><span class="val" id="textEndLbl">0:00</span></div>
     <input type="range" id="textEnd" min="0" max="10" step="0.1" value="10">
     <button class="btn-primary wide" id="textApply">أضف النص</button>
+    <button class="btn-ghost wide btn-danger" id="textDelete" hidden>حذف النص</button>
     <div class="text-list" id="textList"></div>
   </div>
 </div>

@@ -284,6 +284,7 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .chips.fonts{flex-wrap:wrap;overflow:visible;gap:6px}
 .chips.fonts button{min-width:auto;padding:7px 13px;font-size:14px;line-height:1.2}
 .text-item.sel{background:#20203a;border-color:var(--accent)}
+.btn-danger{color:#ff6b81;border-color:rgba(255,107,129,.4)}
 .chips.colors{align-items:center}
 .chips.colors input[type=color]{width:38px;height:38px;padding:0;border:2px solid var(--line2);border-radius:50%;
   background:transparent;appearance:none;-webkit-appearance:none;overflow:hidden}
