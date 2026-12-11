@@ -213,3 +213,34 @@ textarea:focus{outline:none;border-color:var(--accent)}
 }
 
 .tools.dim{opacity:.42}
+
+/* ---------- home ---------- */
+[hidden]{display:none!important}
+.home{flex:1 1 auto;overflow-y:auto;padding:20px 16px calc(28px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+.home-top{margin-bottom:18px}
+.home-title{font-size:24px;font-weight:800;margin:0 0 4px}
+.home-sub{color:var(--dim);font-size:13px;margin:0;line-height:1.6}
+.newproj{
+  width:100%;display:flex;align-items:center;gap:14px;text-align:right;
+  background:var(--panel);border:1px solid var(--line2);border-radius:var(--radius);padding:16px;margin-bottom:22px
+}
+.newproj:active{transform:scale(.985)}
+.newproj-ic{width:52px;height:52px;border-radius:14px;background:var(--accent);display:grid;place-items:center;flex:0 0 auto}
+.newproj-ic svg{width:26px;height:26px;stroke:#fff;fill:none;stroke-width:2.2;stroke-linecap:round}
+.newproj-tx{display:flex;flex-direction:column;gap:3px;min-width:0}
+.newproj-tx b{font-size:16px}
+.newproj-tx i{font-style:normal;font-size:12px;color:var(--dim)}
+.projlist{display:flex;flex-direction:column;gap:10px}
+.pcard{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-s);padding:10px}
+.pcard:active{transform:scale(.99)}
+.pcard-thumb{width:74px;height:52px;border-radius:10px;background-size:cover;background-position:center;background-color:#000;flex:0 0 auto;position:relative}
+.pcard-n{position:absolute;bottom:3px;left:3px;font-size:9.5px;font-weight:700;background:rgba(0,0,0,.66);padding:1px 5px;border-radius:5px}
+.pcard-info{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto}
+.pcard-info b{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcard-info span{font-size:11.5px;color:var(--dim)}
+.pcard-acts{display:flex;gap:4px;flex:0 0 auto}
+.pcard-act{width:38px;height:38px;border-radius:10px;background:var(--panel2);display:grid;place-items:center;border:1px solid var(--line)}
+.pcard-act svg{width:18px;height:18px;stroke:var(--dim);fill:none}
+.pcard-act.danger svg{stroke:#ff8fa3}
+.home-empty{color:var(--dim);font-size:13px;text-align:center;margin:26px 0}
+.editview{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}

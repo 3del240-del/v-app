@@ -18,6 +18,7 @@
 <body>
 
 <header class="topbar">
+  <button id="backBtn" class="btn-icon" title="رجوع" aria-label="رجوع" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
   <div class="brand">
     <span class="logo">V</span>
     <span class="projname" id="projName">مشروع جديد</span>
@@ -30,6 +31,19 @@
 </header>
 
 <main>
+  <section class="home" id="homeView">
+    <div class="home-top">
+      <h1 class="home-title">مشاريعي</h1>
+      <p class="home-sub">كل مشروع محفوظ على جهازك — مفيش رفع لأي سيرفر.</p>
+    </div>
+    <button class="newproj" id="newProjBtn">
+      <span class="newproj-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+      <span class="newproj-tx"><b>مشروع جديد</b><i>ابدأ بفيديو من معرض التليفون</i></span>
+    </button>
+    <div class="projlist" id="projList"></div>
+    <p class="home-empty" id="homeEmpty" hidden>لسه مفيش مشاريع. اضغط «مشروع جديد» وابدأ.</p>
+  </section>
+  <div class="editview" id="editView" hidden>
   <section class="stage" id="stage">
     <canvas id="preview" width="720" height="1280"></canvas>
     <div class="empty" id="empty">
@@ -71,6 +85,7 @@
       <button class="tool danger" data-act="del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg><span>حذف</span></button>
     </div>
   </section>
+  </div>
 </main>
 
 <video id="video" playsinline webkit-playsinline preload="auto"></video>

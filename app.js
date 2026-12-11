@@ -29,6 +29,8 @@ function once(el, ev, timeout = 8000) {
 
 /* ============ state ============ */
 const S = {
+  projectId: null,
+  projName: 'مشروع جديد',
   clips: [],
   selectedId: null,
   playhead: 0,
@@ -205,33 +207,47 @@ function plainClip(c) {
     texts: JSON.parse(JSON.stringify(c.texts || [])), file: c.file };
 }
 async function saveProject() {
-  if (!S.clips.length) return;
   const d = await db(); if (!d) return;
-  const data = { savedAt: Date.now(), clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res };
+  if (!S.projectId) S.projectId = 'p' + Date.now().toString(36);
+  const data = { id: S.projectId, name: S.projName, savedAt: Date.now(),
+    clips: S.clips.map(plainClip), selectedId: S.selectedId, res: S.res };
   await new Promise((res) => {
     try {
       const tx = d.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(data, KEY);
+      tx.objectStore(STORE).put(data, S.projectId);
       tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
     } catch (e) { res(); }
   });
+  try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
   const st = document.getElementById('saveState');
   if (st) { st.textContent = 'محفوظ ✓'; st.classList.add('show'); setTimeout(() => st.classList.remove('show'), 1600); }
 }
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveProject, 800); }
-async function restoreProject() {
-  const d = await db(); if (!d) return false;
-  const data = await new Promise((res) => {
+async function readAll() {
+  const d = await db(); if (!d) return [];
+  return await new Promise((res) => {
     try {
       const tx = d.transaction(STORE, 'readonly');
-      const rq = tx.objectStore(STORE).get(KEY);
+      const rq = tx.objectStore(STORE).getAll();
+      rq.onsuccess = () => res((rq.result || []).filter((x) => x && x.id && Array.isArray(x.clips)));
+      rq.onerror = () => res([]);
+    } catch (e) { res([]); }
+  });
+}
+async function readProject(id) {
+  const d = await db(); if (!d || !id) return null;
+  return await new Promise((res) => {
+    try {
+      const tx = d.transaction(STORE, 'readonly');
+      const rq = tx.objectStore(STORE).get(id);
       rq.onsuccess = () => res(rq.result || null);
       rq.onerror = () => res(null);
     } catch (e) { res(null); }
   });
-  if (!data || !Array.isArray(data.clips) || !data.clips.length) return false;
+}
+async function hydrate(rec) {
   const out = [];
-  for (const c of data.clips) {
+  for (const c of rec.clips || []) {
     if (!c || !c.file) continue;
     const url = URL.createObjectURL(c.file);
     const meta = await probe(url);
@@ -241,20 +257,132 @@ async function restoreProject() {
       duration: meta.duration || c.duration, thumb: meta.thumb || c.thumb,
     }));
   }
-  if (!out.length) return false;
-  S.clips = out;
-  S.selectedId = out.some((c) => c.id === data.selectedId) ? data.selectedId : out[0].id;
-  if (data.res && data.res.w && data.res.h) {
-    S.res = { w: data.res.w, h: data.res.h };
-    els.preview.width = data.res.w;
-    els.preview.height = data.res.h;
+  return out;
+}
+async function restoreProject() {
+  let id = null;
+  try { id = localStorage.getItem('v-last'); } catch (e) {}
+  if (!id) return false;
+  const rec = await readProject(id);
+  if (!rec || !rec.clips || !rec.clips.length) return false;
+  const clips = await hydrate(rec);
+  if (!clips.length) return false;
+  S.clips = clips;
+  S.projectId = rec.id;
+  S.projName = rec.name || 'مشروع جديد';
+  S.selectedId = clips.some((c) => c.id === rec.selectedId) ? rec.selectedId : clips[0].id;
+  if (rec.res && rec.res.w && rec.res.h) {
+    S.res = { w: rec.res.w, h: rec.res.h };
+    els.preview.width = rec.res.w;
+    els.preview.height = rec.res.h;
   }
   return true;
 }
-async function clearProject() {
+async function openProject(id) {
+  const rec = await readProject(id);
+  if (!rec) { toast('المشروع مش موجود'); return; }
+  stopPlay();
+  const clips = await hydrate(rec);
+  S.clips = clips;
+  S.projectId = rec.id;
+  S.projName = rec.name || 'مشروع جديد';
+  S.selectedId = clips.length ? (clips.some((c) => c.id === rec.selectedId) ? rec.selectedId : clips[0].id) : null;
+  S.playhead = 0;
+  if (rec.res && rec.res.w && rec.res.h) {
+    S.res = { w: rec.res.w, h: rec.res.h };
+    els.preview.width = rec.res.w;
+    els.preview.height = rec.res.h;
+  }
+  try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
+  showEditor();
+  renderAll();
+  if (clips.length) seekToProject(0);
+}
+function newProject() {
+  stopPlay();
+  S.projectId = 'p' + Date.now().toString(36);
+  S.projName = 'مشروع جديد';
+  S.clips = [];
+  S.selectedId = null;
+  S.playhead = 0;
+  S.undo = [];
+  try { localStorage.setItem('v-last', S.projectId); } catch (e) {}
+  showEditor();
+  renderAll();
+  els.fileInput.click();
+}
+async function duplicateProject(id) {
+  const rec = await readProject(id);
+  if (!rec) return;
+  const copy = Object.assign({}, rec, { id: 'p' + Date.now().toString(36), name: (rec.name || 'مشروع') + ' (نسخة)', savedAt: Date.now() });
   const d = await db(); if (!d) return;
   await new Promise((res) => {
-    try { const tx = d.transaction(STORE, 'readwrite'); tx.objectStore(STORE).delete(KEY); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
+    try { const tx = d.transaction(STORE, 'readwrite'); tx.objectStore(STORE).put(copy, copy.id); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
+  });
+  renderHome();
+  toast('اتنسخ المشروع');
+}
+async function deleteProject(id) {
+  const d = await db(); if (!d) return;
+  await new Promise((res) => {
+    try { const tx = d.transaction(STORE, 'readwrite'); tx.objectStore(STORE).delete(id); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
+  });
+  if (S.projectId === id) {
+    S.projectId = null; S.clips = []; S.selectedId = null; S.playhead = 0;
+    try { localStorage.removeItem('v-last'); } catch (e) {}
+    renderAll();
+  }
+  renderHome();
+  toast('اتمسح المشروع');
+}
+function showHome() {
+  renderHome();
+  document.getElementById('homeView').hidden = false;
+  document.getElementById('editView').hidden = true;
+  document.getElementById('backBtn').hidden = true;
+  els.exportBtn.hidden = true;
+  document.getElementById('undoBtn').hidden = true;
+  const pn0 = document.getElementById('projName');
+  if (pn0) pn0.textContent = 'V';
+}
+function showEditor() {
+  document.getElementById('homeView').hidden = true;
+  document.getElementById('editView').hidden = false;
+  document.getElementById('backBtn').hidden = false;
+  els.exportBtn.hidden = false;
+  document.getElementById('undoBtn').hidden = false;
+  const pn = document.getElementById('projName');
+  if (pn) pn.textContent = S.projName || 'مشروع جديد';
+}
+async function renderHome() {
+  const list = (await readAll()).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  const box = document.getElementById('projList');
+  const empty = document.getElementById('homeEmpty');
+  if (!box) return;
+  empty.hidden = !!list.length;
+  box.innerHTML = list.map((p) => {
+    const dur = (p.clips || []).reduce((a, c) => a + Math.max(0.1, (c.out - c.in) / (c.speed || 1)), 0);
+    const thumb = (p.clips && p.clips[0] && p.clips[0].thumb) || '';
+    const d = p.savedAt ? new Date(p.savedAt) : null;
+    const when = d ? d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '';
+    return '<div class="pcard" data-id="' + p.id + '">' +
+      '<div class="pcard-thumb" style="background-image:url(' + (thumb || '') + ')">' +
+      ((p.clips || []).length ? '<span class="pcard-n">' + p.clips.length + '</span>' : '') + '</div>' +
+      '<div class="pcard-info"><b>' + (p.name || 'مشروع') + '</b>' +
+      '<span>' + fmt(dur) + ' · ' + when + '</span></div>' +
+      '<div class="pcard-acts">' +
+      '<button class="pcard-act" data-act="dup" data-id="' + p.id + '" aria-label="نسخ">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>' +
+      '<button class="pcard-act danger" data-act="del" data-id="' + p.id + '" aria-label="حذف">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>' +
+      '</div></div>';
+  }).join('');
+}
+async function clearProject() {
+  if (!S.projectId) return;
+  const d = await db(); if (!d) return;
+  await new Promise((res) => {
+    try { const tx = d.transaction(STORE, 'readwrite'); tx.objectStore(STORE).delete(S.projectId); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
   });
 }
 window.addEventListener('pagehide', () => { if (S.clips.length) { clearTimeout(saveT); saveProject(); } });
@@ -436,6 +564,7 @@ function startDrag(ev, el, index) {
 
 /* ============ undo ============ */
 function pushUndo() {
+  scheduleSave();
   S.undo.push(JSON.stringify(S.clips.map((c) => ({
     id: c.id, name: c.name, url: c.url, duration: c.duration, w: c.w, h: c.h, thumb: c.thumb,
     in: c.in, out: c.out, speed: c.speed, volume: c.volume, muted: c.muted, texts: c.texts,
@@ -982,6 +1111,25 @@ async function init() {
 
   $('#expCancel').addEventListener('click', () => { S.cancelExport = true; });
 
+  $('#newProjBtn').addEventListener('click', newProject);
+  $('#backBtn').addEventListener('click', async () => {
+    if (S.clips.length) await saveProject();
+    showHome();
+  });
+  $('#projList').addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const id = act.dataset.id;
+      if (act.dataset.act === 'dup') duplicateProject(id);
+      if (act.dataset.act === 'del') {
+        if (confirm('تمسح المشروع ده؟')) deleteProject(id);
+      }
+      return;
+    }
+    const card = e.target.closest('.pcard');
+    if (card) openProject(card.dataset.id);
+  });
+
   $('#resShare').addEventListener('click', async () => {
     if (!S.lastBlob) return;
     const file = new File([S.lastBlob], S.lastName, { type: S.lastBlob.type });
@@ -1025,13 +1173,13 @@ async function init() {
 
   const hadProject = await restoreProject();
   renderAll();
-  if (hadProject) toast('رجّعت آخر مشروع محفوظ');
+  if (hadProject) showEditor(); else showHome();
   let rzT = null;
   window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { renderTicks(totalDuration()); fitPreview(); }, 120); });
   window.__V = {
     state: S, importFiles, exportVideo, splitAtPlayhead, seekToProject,
     totalDuration, lastExport: null, lastExportBlob: null, drawPreview, addText, setSpeed,
-    saveProject, restoreProject, clearProject,
+    saveProject, restoreProject, clearProject, openProject, newProject, showHome, renderHome,
   };
 }
 
