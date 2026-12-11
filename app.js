@@ -320,16 +320,34 @@ function drawPreview() {
   drawFrame(pctx, els.video, clip, local, S.res.w, S.res.h);
 }
 
+const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5h3v14H8zM14 5h3v14h-3z" fill="currentColor" stroke="none"/></svg>';
+
+function renderTicks(total) {
+  const box = document.getElementById('scrubTicks');
+  if (!box) return;
+  const w = els.scrub.clientWidth;
+  if (!w || !total) { box.innerHTML = ''; return; }
+  const step = total <= 8 ? 1 : total <= 20 ? 2 : total <= 60 ? 5 : total <= 180 ? 15 : 30;
+  let html = '';
+  for (let t = 0; t <= total + 0.001; t += step) {
+    const x = (t / total) * w;
+    html += '<i style="left:' + x.toFixed(1) + 'px"></i><b style="left:' + x.toFixed(1) + 'px">' + fmt(Math.round(t)) + '</b>';
+  }
+  box.innerHTML = html;
+}
+
 function updateTimeUI() {
   const total = totalDuration();
   els.timeLabel.textContent = fmt(S.playhead) + ' / ' + fmt(total);
   const p = total ? (S.playhead / total) * 100 : 0;
   els.scrubFill.style.width = p + '%';
   els.scrubHead.style.left = p + '%';
+  renderTicks(total);
 }
 
 function updatePlayUI() {
-  els.playBtn.textContent = S.playing ? '⏸' : '▶';
+  els.playBtn.innerHTML = S.playing ? PAUSE_SVG : PLAY_SVG;
 }
 
 function renderTimeline() {
@@ -353,13 +371,27 @@ function renderTimeline() {
   });
 }
 
+function fitPreview() {
+  const host = els.preview.parentElement;
+  if (!host) return;
+  const box = host.getBoundingClientRect();
+  const ar = (S.res.w || 9) / (S.res.h || 16);
+  let w = box.width - 24, h = w / ar;
+  if (h > box.height - 24) { h = box.height - 24; w = h * ar; }
+  els.preview.style.width = Math.max(80, Math.round(w)) + 'px';
+  els.preview.style.height = Math.max(80, Math.round(h)) + 'px';
+}
+
 function renderAll() {
   renderTimeline();
   updateTimeUI();
   updatePlayUI();
   els.exportBtn.disabled = !S.clips.length || S.exporting;
   els.empty.style.display = S.clips.length ? 'none' : 'grid';
+  const toolsEl = document.getElementById('tools');
+  if (toolsEl) toolsEl.classList.toggle('dim', !S.clips.length);
   drawPreview();
+  fitPreview();
   if (S.clips.length) scheduleSave();
 }
 
@@ -994,6 +1026,8 @@ async function init() {
   const hadProject = await restoreProject();
   renderAll();
   if (hadProject) toast('رجّعت آخر مشروع محفوظ');
+  let rzT = null;
+  window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { renderTicks(totalDuration()); fitPreview(); }, 120); });
   window.__V = {
     state: S, importFiles, exportVideo, splitAtPlayhead, seekToProject,
     totalDuration, lastExport: null, lastExportBlob: null, drawPreview, addText, setSpeed,
