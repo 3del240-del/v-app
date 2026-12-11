@@ -266,6 +266,7 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .lane.audio{height:46px;margin-top:6px;background:#0e1420}
 .tlc{position:absolute;top:0;height:100%;border-radius:8px;overflow:hidden;border:1.5px solid transparent;background:#1b1b26}
 .tlc.sel{border-color:var(--accent)}
+.tlc.multi{border-color:#25d366;box-shadow:inset 0 0 0 2px rgba(37,211,102,.55)}
 .tlc-strip{position:absolute;inset:0;background-size:auto 100%;background-repeat:repeat-x;opacity:.9}
 .tlc-name{position:absolute;bottom:2px;right:5px;left:5px;font-size:9.5px;color:#fff;
   text-shadow:0 1px 3px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}

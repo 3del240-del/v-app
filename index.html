@@ -86,6 +86,7 @@
       <button class="tlbtn" data-tl="split"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4 8h6M14 16h6"/></svg><span>تقسيم</span></button>
       <button class="tlbtn" data-tl="del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg><span>حذف</span></button>
       <button class="tlbtn" data-tl="dup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>نسخ</span></button>
+      <button class="tlbtn" data-tl="merge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="9" height="10" rx="2"/><rect x="12" y="7" width="9" height="10" rx="2"/><path d="M12 11v2"/></svg><span>دمج</span></button>
       <button class="tlbtn" data-tl="layer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg><span>طبقة</span></button>
       <button class="tlbtn" data-tl="reverse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>عكس</span></button>
       <button class="tlbtn" data-tl="freeze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.2"/><path d="M8 6l1.5-2h5L16 6"/></svg><span>تجميد</span></button>
@@ -136,6 +137,10 @@
       <div class="prop-h"><span>الدوران</span><b class="val" id="valRot">0°</b>
         <button class="kfbtn" data-kf="rot" aria-label="keyframe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/></svg></button></div>
       <input type="range" id="rngRot" min="-180" max="180" step="1" value="0">
+    </div>
+    <div class="chips" id="flipRow" style="margin:10px 0 4px">
+      <button id="flipH">قلب أفقي</button>
+      <button id="flipV">قلب رأسي</button>
     </div>
     <div class="secline">ألوان</div>
     <div class="prop"><div class="prop-h"><span>السطوع</span><b class="val" id="valBright">100%</b></div>

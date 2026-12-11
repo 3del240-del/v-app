@@ -45,6 +45,7 @@ const S = {
   textSel: null,
   overlays: [],
   selOverlay: null,
+  multi: [],
 };
 
 const els = {
@@ -500,6 +501,7 @@ function drawOverlays(ctx, t, W, H) {
     ctx.globalAlpha = o.opacity == null ? 1 : o.opacity;
     ctx.translate(W / 2 + (tr.x || 0) / 100 * W, H / 2 + (tr.y || 0) / 100 * H);
     if (tr.rot) ctx.rotate(tr.rot * Math.PI / 180);
+    if (o.flipH || o.flipV) ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
     try { ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh); } catch (e) {}
     ctx.restore();
   }
@@ -631,7 +633,8 @@ function drawFrame(ctx, video, clip, clipTime, W, H, opts) {
     ctx.save();
     ctx.translate(W / 2 + px, H / 2 + py);
     if (rot) ctx.rotate(rot);
-    if (sc !== 1) ctx.scale(sc, sc);
+    const fx = clip.flipH ? -1 : 1, fy = clip.flipV ? -1 : 1;
+    if (sc !== 1 || fx !== 1 || fy !== 1) ctx.scale(sc * fx, sc * fy);
     ctx.filter = filt;
     ctx.drawImage(video, -dw / 2, -dh / 2, dw, dh);
     ctx.filter = 'none';
@@ -947,6 +950,7 @@ function renderAll() {
 function selectClip(id) {
   S.selectedId = id;
   S.selOverlay = null;
+  if (S.multi.length && !S.multi.includes(id)) { S.multi = []; paintMulti(); }
   if (els.laneOver) $$('.tlo', els.laneOver).forEach((el) => el.classList.remove('sel'));
   if (els.laneVideo) $$('.tlc', els.laneVideo).forEach((el) => el.classList.toggle('sel', el.dataset.id === id));
   if (els.laneAudio) $$('.tla', els.laneAudio).forEach((el) => el.classList.toggle('sel', el.dataset.id === id));
@@ -996,6 +1000,7 @@ function pushUndo() {
     transform: { scale: 100, x: 0, y: 0, rot: 0, ...(c.transform || {}) },
     kf: JSON.parse(JSON.stringify(c.kf || { scale: [], x: [], y: [], rot: [] })),
     color: { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0, ...(c.color || {}) },
+    flipH: !!c.flipH, flipV: !!c.flipV,
   }))));
   if (S.undo.length > 30) S.undo.shift();
 }
@@ -1168,6 +1173,137 @@ function splitAtPlayhead() {
   S.selectedId = right.id;
   renderAll();
   toast('اتقسم');
+}
+
+function toggleMulti(id) {
+  const i = S.multi.indexOf(id);
+  if (i >= 0) S.multi.splice(i, 1); else S.multi.push(id);
+  paintMulti();
+}
+function paintMulti() {
+  if (!els.laneVideo) return;
+  $$('.tlc', els.laneVideo).forEach((el) => el.classList.toggle('multi', S.multi.includes(el.dataset.id)));
+  const btn = $('.tlbtn[data-tl="merge"]');
+  if (btn) btn.classList.toggle('on', S.multi.length >= 2);
+}
+function clearMulti() {
+  if (!S.multi.length) return;
+  S.multi = [];
+  paintMulti();
+}
+
+async function mergeSelected() {
+  if (S.exporting) return;
+  let ids = S.multi.slice();
+  if (ids.length < 2) {
+    const c = selectedClip();
+    if (!c) { toast('اختار مقطعين أو أكتر'); return; }
+    const i = S.clips.indexOf(c);
+    if (i < 0 || i >= S.clips.length - 1) { toast('مفيش مقطع بعديه'); return; }
+    ids = [c.id, S.clips[i + 1].id];
+  }
+  const list = S.clips.filter((c) => ids.includes(c.id));
+  if (list.length < 2) { toast('اختار مقطعين على الأقل'); return; }
+  const firstIdx = S.clips.indexOf(list[0]);
+  const contiguous = list.every((c, k) => S.clips.indexOf(c) === firstIdx + k);
+  const sameSrc = list.every((c) => c.url === list[0].url && c.speed === list[0].speed);
+  const joins = list.every((c, k) => k === 0 || Math.abs(list[k - 1].out - c.in) < 0.05);
+
+  // المسار السريع: نفس الملف ومتقسم — دمج بدون إعادة ترميز
+  if (contiguous && sameSrc && joins) {
+    pushUndo();
+    const first = list[0];
+    const last = list[list.length - 1];
+    first.out = last.out;
+    first.texts = [].concat(...list.map((c) => c.texts || []));
+    first.kf = list[0].kf || { scale: [], x: [], y: [], rot: [] };
+    const keep = new Set(list.map((c) => c.id));
+    S.clips = S.clips.filter((c) => !keep.has(c.id) || c === first);
+    S.selectedId = first.id;
+    clearMulti();
+    renderAll();
+    seekToProject(projectStart(S.clips.indexOf(first)));
+    toast('اتدمجوا في مقطع واحد');
+    return;
+  }
+
+  // إعادة ترميز: نصدّر المقاطع المختارة كملف واحد
+  const W = S.res.w, H = S.res.h;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  ensureAudio();
+  if (audioCtx && audioCtx.state === 'suspended') { try { await audioCtx.resume(); } catch (e) {} }
+  busyStart('بدمج المقاطع…');
+  const pick = pickMime();
+  const stream = canvas.captureStream(30);
+  const hasAudio = list.some((c) => !c.muted && c.volume > 0);
+  if (hasAudio && streamDest) streamDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+  const opts = { videoBitsPerSecond: 6000000 };
+  if (hasAudio) opts.audioBitsPerSecond = 128000;
+  if (pick.mime) opts.mimeType = pick.mime;
+  const rec = new MediaRecorder(stream, opts);
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  const stopped = new Promise((r) => { rec.onstop = r; });
+  rec.start(200);
+  const total = list.reduce((a2, c) => a2 + clipDur(c), 0);
+  let done = 0;
+  try {
+    for (const clip of list) {
+      if (S.cancelExport) break;
+      await loadClip(S.clips.indexOf(clip));
+      els.video.muted = false;
+      els.video.playbackRate = clip.speed;
+      applyGain(clip);
+      await seekVideo(clip.in);
+      try { await els.video.play(); } catch (e) {}
+      const len = clipDur(clip);
+      await new Promise((resolve) => {
+        const step = () => {
+          if (S.cancelExport) { resolve(); return; }
+          const tClip = Math.max(0, (els.video.currentTime - clip.in) / clip.speed);
+          drawFrame(ctx, els.video, clip, tClip, W, H);
+          busySet(clamp((done + Math.min(tClip, len)) / total, 0, 1));
+          if (tClip >= len - 0.02 || els.video.ended) { resolve(); return; }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+      els.video.pause();
+      done += len;
+    }
+    await sleep(180);
+    if (rec.state !== 'inactive') rec.stop();
+    await stopped;
+  } catch (e) {
+    try { if (rec.state !== 'inactive') rec.stop(); } catch (e2) {}
+  }
+  if (S.cancelExport || !chunks.length) { busyEnd(); toast('اتلغى الدمج'); return; }
+  const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+  const file = new File([blob], 'merged-' + Date.now() + '.' + extFor(rec.mimeType || 'video/webm'), { type: blob.type });
+  const url = URL.createObjectURL(file);
+  const meta = await probe(url);
+  if (!meta) { busyEnd(); toast('مش قادر أجهّز الملف المدموج'); return; }
+  pushUndo();
+  const merged = {
+    id: uid(), name: 'مدموج (' + list.length + ')', url, file,
+    duration: meta.duration, w: meta.w, h: meta.h, thumb: meta.thumb,
+    in: 0, out: meta.duration, speed: 1, volume: 1, muted: false, texts: [], peaks: null,
+    transform: { scale: 100, x: 0, y: 0, rot: 0 }, kf: { scale: [], x: [], y: [], rot: [] },
+    color: { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 },
+  };
+  const keep = new Set(list.map((c) => c.id));
+  const insertAt = S.clips.indexOf(list[0]);
+  S.clips = S.clips.filter((c) => !keep.has(c.id));
+  S.clips.splice(Math.min(insertAt, S.clips.length), 0, merged);
+  S.selectedId = merged.id;
+  analyzeAudio(file).then((pk) => { if (pk) { merged.peaks = pk; renderTimeline(); } });
+  clearMulti();
+  busyEnd();
+  renderAll();
+  seekToProject(projectStart(S.clips.indexOf(merged)));
+  toast('اتعمل الدمج');
 }
 
 function deleteClip() {
@@ -1841,10 +1977,11 @@ async function init() {
 
   // التايم لاين: سحب المؤشر + دوسة للنقل الفوري
   let drag = null;
+  let lpTimer = 0;
   function onScrubMove(e) {
     if (!drag) return;
     const dx = e.clientX - drag.x0;
-    if (!drag.moved && Math.abs(dx) > 4) drag.moved = true;
+    if (!drag.moved && Math.abs(dx) > 4) { drag.moved = true; clearTimeout(lpTimer); }
     if (!drag.moved) return;
     const r = els.tl.getBoundingClientRect();
     if (e.clientX < r.left + 34) els.tl.scrollLeft = Math.max(0, els.tl.scrollLeft - 14);
@@ -1856,6 +1993,7 @@ async function init() {
     if (now - scrubT > 70) { scrubT = now; scrubTo(t); }
   }
   function onScrubEnd(e) {
+    clearTimeout(lpTimer);
     document.removeEventListener('pointermove', onScrubMove);
     document.removeEventListener('pointerup', onScrubEnd);
     document.removeEventListener('pointercancel', onScrubEnd);
@@ -1872,7 +2010,20 @@ async function init() {
     const tlt = e.target.closest('.tlt');
     if (tlt && tlt.dataset.id) return;
     const card = e.target.closest('.tlc, .tla');
-    if (card && card.dataset.id) selectClip(card.dataset.id);
+    if (card && card.dataset.id) {
+      if (S.multi.length) { toggleMulti(card.dataset.id); return; }
+      selectClip(card.dataset.id);
+      if (card.classList.contains('tlc')) {
+        const id = card.dataset.id;
+        clearTimeout(lpTimer);
+        lpTimer = setTimeout(() => {
+          if (!drag || drag.moved) return;
+          S.multi = [id];
+          paintMulti();
+          toast('اختار مقاطع تانية للدمج');
+        }, 520);
+      }
+    }
     drag = { x0: e.clientX, moved: false };
     S.scrubbing = true;
     try { els.tl.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2030,6 +2181,27 @@ async function init() {
     for (const h of hs) if (Math.hypot(pt.x - h[1], pt.y - h[2]) < r * 2.0) return h[0];
     return null;
   }
+  function applyClipProp(k, v) {
+    const c = S.clips[clipIndexAt(S.playhead)];
+    if (!c) return;
+    if (!c.transform) c.transform = { scale: 100, x: 0, y: 0, rot: 0 };
+    c.transform[k] = v;
+    const t = clamp(S.playhead - projectStart(S.clips.indexOf(c)), 0, clipDur(c));
+    const arr = (c.kf && c.kf[k]) || [];
+    if (arr.length) {
+      const hit = arr.findIndex((x) => Math.abs(x.t - t) < 0.06);
+      if (hit >= 0) arr[hit].v = v;
+      else arr.push({ t, v });
+      arr.sort((a2, b2) => a2.t - b2.t);
+    }
+  }
+  function clipTr() {
+    const c = S.clips[clipIndexAt(S.playhead)];
+    if (!c) return null;
+    if (!c.transform) c.transform = { scale: 100, x: 0, y: 0, rot: 0 };
+    return { c, tr: c.transform };
+  }
+
   els.preview.addEventListener('pointerdown', (e) => {
     const cur = selCtx();
     if (!cur || !cur.cl) return;
@@ -2039,38 +2211,48 @@ async function init() {
     document.addEventListener('pointermove', pMove);
     document.addEventListener('pointerup', pEnd);
     document.addEventListener('pointercancel', pEnd);
+
     if (pointers.size === 2) {
-      if (!cur.t) return;
       const ps = Array.from(pointers.values());
-      const b = textBox(pctx, cur.t, S.res.w, S.res.h);
-      g = {
-        mode: 'pinch', t: cur.t,
-        d0: Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y)),
-        a0: Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x),
-        size0: cur.t.size, rot0: cur.t.rot || 0,
-      };
+      const d0 = Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y));
+      const a0 = Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x);
+      if (cur.t) {
+        g = { mode: 'pinch', t: cur.t, d0, a0, size0: cur.t.size, rot0: cur.t.rot || 0 };
+      } else {
+        const ct = clipTr();
+        if (!ct) return;
+        g = { mode: 'clip-pinch', d0, a0, scale0: ct.tr.scale || 100, rot0: ct.tr.rot || 0 };
+      }
       return;
     }
     if (pointers.size > 2) return;
+
     if (cur.t) {
       const h = handleHit(pt, cur.t);
       if (h) {
         const b = textBox(pctx, cur.t, S.res.w, S.res.h);
         g = { mode: h === 'rot' ? 'rotate' : 'scale', t: cur.t, cx: b.cx, cy: b.cy,
           d0: Math.max(1, Math.hypot(pt.x - b.cx, pt.y - b.cy)), a0: Math.atan2(pt.y - b.cy, pt.x - b.cx),
-          size0: cur.t.size, rot0: cur.t.rot || 0, pushed: false };
+          size0: cur.t.size, rot0: cur.t.rot || 0 };
         e.preventDefault();
         return;
       }
     }
-    const hit = hitText(cur.cl, cur.lt, pt.x, pt.y);
-    if (!hit) {
-      if (S.textSel) { S.textSel = null; drawPreview(); renderTextLane(); }
+    const hit = cur.t ? hitText(cur.cl, cur.lt, pt.x, pt.y) : null;
+    if (hit) {
+      const wasSel = S.textSel === hit.id;
+      S.textSel = hit.id;
+      g = { mode: 'move', t: hit, p0: pt, fx: textX(hit), fy: hit.y, wasSel, moved: false, t0: Date.now() };
+      e.preventDefault();
+      renderTextLane();
+      drawPreview();
       return;
     }
-    const wasSel = S.textSel === hit.id;
-    S.textSel = hit.id;
-    g = { mode: 'move', t: hit, p0: pt, fx: textX(hit), fy: hit.y, wasSel, moved: false, t0: Date.now() };
+    // لمسة على الفيديو نفسه: تحريك/تحجيم/تدوير المقطع
+    const ct = clipTr();
+    if (!ct) return;
+    S.textSel = null;
+    g = { mode: 'clip-move', p0: pt, x0: ct.tr.x || 0, y0: ct.tr.y || 0, moved: false };
     e.preventDefault();
     renderTextLane();
     drawPreview();
@@ -2091,6 +2273,24 @@ async function init() {
       return;
     }
     const pt = canvasPt(e);
+    if (g.mode === 'clip-pinch') {
+      const ps = Array.from(pointers.values());
+      if (ps.length < 2) return;
+      const d = Math.max(1, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y));
+      const a2 = Math.atan2(ps[1].y - ps[0].y, ps[1].x - ps[0].x);
+      applyClipProp('scale', clamp(g.scale0 * (d / g.d0), 20, 400));
+      applyClipProp('rot', clamp(g.rot0 + (a2 - g.a0) * 180 / Math.PI, -180, 180));
+      drawPreview();
+      return;
+    }
+    if (g.mode === 'clip-move') {
+      const dx = (pt.x - g.p0.x) / S.res.w * 100, dy = (pt.y - g.p0.y) / S.res.h * 100;
+      if (Math.abs(dx) > 0.6 || Math.abs(dy) > 0.6) g.moved = true;
+      applyClipProp('x', clamp(g.x0 + dx, -100, 100));
+      applyClipProp('y', clamp(g.y0 + dy, -100, 100));
+      drawPreview();
+      return;
+    }
     if (g.mode === 'move') {
       const dx = (pt.x - g.p0.x) / S.res.w, dy = (pt.y - g.p0.y) / S.res.h;
       if (Math.abs(pt.x - g.p0.x) > S.res.w * 0.01 || Math.abs(pt.y - g.p0.y) > S.res.h * 0.01) g.moved = true;
@@ -2127,6 +2327,7 @@ async function init() {
       scheduleSave();
       renderTextLane();
       if (tapSel) { openTextEdit(tapText); return; }
+      if (mode === 'clip-move' || mode === 'clip-pinch') { toast('اتظبط الفيديو'); paintPanelSafe(); return; }
       if (mode === 'move') toast('اتظبط مكان النص');
       else if (mode === 'scale') toast('اتغيّر حجم النص');
       else if (mode === 'rotate') toast('اتغيّر دوران النص');
@@ -2145,6 +2346,10 @@ async function init() {
     if (i < 0) return 0;
     return clamp(S.playhead - projectStart(i), 0, clipDur(S.clips[i]));
   }
+  function paintPanelSafe() {
+    try { paintPanel(); } catch (e) {}
+  }
+
   function paintPanel() {
     const c = selTarget();
     if (!c) return;
@@ -2265,6 +2470,25 @@ async function init() {
     seekToProject(projectStart(S.clips.indexOf(c)) + t);
     paintPanel();
   });
+  const flipH = document.getElementById('flipH');
+  if (flipH) flipH.addEventListener('click', () => {
+    const ov = S.selOverlay ? S.overlays.find((x) => x.id === S.selOverlay) : null;
+    const c = ov || selectedClip();
+    if (!c) return;
+    c.flipH = !c.flipH;
+    scheduleSave(); drawPreview();
+    toast(c.flipH ? 'اتقلب أفقي' : 'رجع أفقي');
+  });
+  const flipV = document.getElementById('flipV');
+  if (flipV) flipV.addEventListener('click', () => {
+    const ov = S.selOverlay ? S.overlays.find((x) => x.id === S.selOverlay) : null;
+    const c = ov || selectedClip();
+    if (!c) return;
+    c.flipV = !c.flipV;
+    scheduleSave(); drawPreview();
+    toast(c.flipV ? 'اتقلب رأسي' : 'رجع رأسي');
+  });
+
   const resetBtn = document.getElementById('clipReset');
   if (resetBtn) resetBtn.addEventListener('click', () => {
     const c = selectedClip();
@@ -2287,6 +2511,7 @@ async function init() {
       else if (a2 === 'trim') openTrim();
       else if (a2 === 'speed') openSpeed();
       else if (a2 === 'vol') openVol();
+      else if (a2 === 'merge') mergeSelected();
       else if (a2 === 'layer') { const ov = $('#ovInput'); if (ov) ov.click(); }
       else if (a2 === 'reverse') reverseClip();
       else if (a2 === 'freeze') freezeFrame();
@@ -2497,6 +2722,7 @@ async function init() {
     drawTextHandles,
     placePlayhead, timeAtX, scrubTo,
     importOverlays, selectOverlay, deleteOverlay, drawOverlays, syncOverlayVideos, renderOverLane,
+    mergeSelected, toggleMulti, clearMulti, paintMulti,
     openTextEdit,
   };
 }
