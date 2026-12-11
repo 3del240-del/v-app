@@ -90,6 +90,19 @@ function ensureAudio() {
     console.warn('audio graph failed', e);
   }
 }
+function audioWindow(c) {
+  const a = typeof c.audioIn === 'number' ? c.audioIn : c.in;
+  const b = typeof c.audioOut === 'number' ? c.audioOut : c.out;
+  return [Math.max(c.in, Math.min(a, c.out)), Math.min(c.out, Math.max(b, c.in + 0.1))];
+}
+function gateAudio(clip, local) {
+  if (!clipGain) return;
+  const base = clip.muted ? 0 : clip.volume;
+  const w = audioWindow(clip);
+  const srcT = clip.in + local * clip.speed;
+  clipGain.gain.value = (srcT >= w[0] - 0.01 && srcT <= w[1] + 0.01) ? base : 0;
+}
+
 function applyGain(clip) {
   if (!clipGain) return;
   const g = clip.muted ? 0 : clip.volume;
@@ -821,7 +834,8 @@ function drawWaves() {
       ctx.fillRect(0, h / 2 - 1, w, 2);
       return;
     }
-    const n = pk.length, a = c.in / (c.duration || 1), b = c.out / (c.duration || 1);
+    const aw = audioWindow(c);
+    const n = pk.length, a = aw[0] / (c.duration || 1), b = aw[1] / (c.duration || 1);
     const bars = Math.max(8, Math.floor(w / 3));
     for (let i = 0; i < bars; i++) {
       const t0 = a + (b - a) * (i / bars), t1 = a + (b - a) * ((i + 1) / bars);
@@ -852,12 +866,14 @@ function renderTimeline() {
     const thumb = c.thumb || '';
     return '<div class="tlc' + (c.id === S.selectedId ? ' sel' : '') + '" data-id="' + c.id + '" style="left:' + (st[i] * PPS).toFixed(1) + 'px;width:' + w.toFixed(1) + 'px">' +
       '<div class="tlc-strip" style="background-image:url(' + thumb + ')"></div>' +
-      '<span class="tlc-name">' + (c.name || '') + '</span></div>';
+      '<span class="tlc-name">' + (c.name || '') + '</span>' +
+      '<i class="th l" data-trim="in" data-id="' + c.id + '"></i><i class="th r" data-trim="out" data-id="' + c.id + '"></i></div>';
   }).join('');
   els.laneAudio.innerHTML = S.clips.map((c, i) => {
     const w = Math.max(26, clipDur(c) * PPS);
     return '<div class="tla' + (c.id === S.selectedId ? ' sel' : '') + '" data-id="' + c.id + '" style="left:' + (st[i] * PPS).toFixed(1) + 'px;width:' + w.toFixed(1) + 'px">' +
-      '<canvas data-clip="' + c.id + '"></canvas></div>';
+      '<canvas data-clip="' + c.id + '"></canvas>' +
+      '<i class="th aud l" data-trim="audioIn" data-id="' + c.id + '"></i><i class="th aud r" data-trim="audioOut" data-id="' + c.id + '"></i></div>';
   }).join('');
   renderTextLane();
   renderOverLane();
@@ -1075,6 +1091,7 @@ function loop(token) {
     return;
   }
   S.playhead = projectStart(S.activeIndex) + (ct - clip.in) / clip.speed;
+  gateAudio(clip, (ct - clip.in) / clip.speed);
   syncOverlayVideos(S.playhead, true);
   drawPreview();
   updateTimeUI();
@@ -1894,6 +1911,7 @@ async function exportVideo() {
         const step = () => {
           if (S.cancelExport) { resolve(); return; }
           const tClip = Math.max(0, (els.video.currentTime - clip.in) / clip.speed);
+          gateAudio(clip, tClip);
           drawFrame(ctx, els.video, clip, tClip, W, H);
           const tProj = doneTime + tClip;
           if (S.overlays.length) { syncOverlayVideos(tProj, true); drawOverlays(ctx, tProj, W, H); }
@@ -2085,6 +2103,7 @@ async function init() {
   }
   els.tl.addEventListener('pointerdown', (e) => {
     if (S.exporting) return;
+    if (e.target.closest('.th')) return;
     const tlt = e.target.closest('.tlt');
     if (tlt && tlt.dataset.id) return;
     const card = e.target.closest('.tlc, .tla');
@@ -2134,6 +2153,68 @@ async function init() {
       followPlayhead(true);
     }
   }, { passive: false });
+
+  // مقابض القص على أطراف المقاطع (غير مدمّرة)
+  let trimDrag = null;
+  els.tl.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('.th');
+    if (!h) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const c0 = S.clips.find((x) => x.id === h.dataset.id);
+    if (!c0) return;
+    const aw = audioWindow(c0);
+    trimDrag = {
+      id: c0.id, kind: h.dataset.trim,
+      x0: e.clientX, in0: c0.in, out0: c0.out, aIn0: aw[0], aOut0: aw[1],
+      moved: false,
+    };
+    S.selectedId = c0.id;
+    document.addEventListener('pointermove', trimMove);
+    document.addEventListener('pointerup', trimEnd);
+    document.addEventListener('pointercancel', trimEnd);
+  });
+  function trimMove(e) {
+    if (!trimDrag) return;
+    const dx = e.clientX - trimDrag.x0;
+    if (!trimDrag.moved && Math.abs(dx) < 3) return;
+    if (!trimDrag.moved) { trimDrag.moved = true; pushUndo(); }
+    const dt = dx / PPS;
+    const c0 = S.clips.find((x) => x.id === trimDrag.id);
+    if (!c0) return;
+    const dur = c0.duration || 0;
+    if (trimDrag.kind === 'in') {
+      c0.in = clamp(trimDrag.in0 + dt, 0, c0.out - 0.25);
+      if (typeof c0.audioIn === 'number') c0.audioIn = clamp(c0.audioIn, c0.in, c0.out);
+    } else if (trimDrag.kind === 'out') {
+      c0.out = clamp(trimDrag.out0 + dt, c0.in + 0.25, dur);
+      if (typeof c0.audioOut === 'number') c0.audioOut = clamp(c0.audioOut, c0.in, c0.out);
+    } else if (trimDrag.kind === 'audioIn') {
+      c0.audioIn = clamp(trimDrag.aIn0 + dt, c0.in, audioWindow(c0)[1] - 0.1);
+    } else if (trimDrag.kind === 'audioOut') {
+      c0.audioOut = clamp(trimDrag.aOut0 + dt, audioWindow(c0)[0] + 0.1, c0.out);
+    }
+    renderTimeline();
+    const idx = S.clips.indexOf(c0);
+    S.playhead = projectStart(idx) + (trimDrag.kind === 'in' || trimDrag.kind === 'audioIn' ? 0.02 : Math.max(0.02, clipDur(c0) - 0.05));
+    updateTimeUI();
+    if (trimDrag.kind === 'audioIn' || trimDrag.kind === 'audioOut') drawWaves();
+    else scrubTo(S.playhead);
+  }
+  function trimEnd() {
+    document.removeEventListener('pointermove', trimMove);
+    document.removeEventListener('pointerup', trimEnd);
+    document.removeEventListener('pointercancel', trimEnd);
+    if (!trimDrag) return;
+    const moved = trimDrag.moved;
+    trimDrag = null;
+    if (moved) {
+      scheduleSave();
+      renderAll();
+      seekToProject(S.playhead);
+      toast('اتظبط القص');
+    }
+  }
 
   // مسار الطبقات: اختيار + سحب لتغيير وقت الظهور
   let oDrag = null;
