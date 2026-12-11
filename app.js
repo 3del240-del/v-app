@@ -1037,6 +1037,10 @@ async function loadClip(i) {
   const clip = S.clips[i];
   if (!clip) return false;
   if (els.video.dataset.clipId === clip.id) return true;
+  if (els.video.src && els.video.src === clip.url && els.video.readyState >= 2) {
+    els.video.dataset.clipId = clip.id;
+    return true;
+  }
   els.video.src = clip.url;
   els.video.dataset.clipId = clip.id;
   els.video.load();
@@ -1084,6 +1088,19 @@ function loop(token) {
   const ct = els.video.currentTime;
   if (ct >= clip.out - 0.04 || els.video.ended) {
     const next = S.activeIndex + 1;
+    if (next < S.clips.length && canFlow(clip, S.clips[next])) {
+      const nc = S.clips[next];
+      S.activeIndex = next;
+      els.video.dataset.clipId = nc.id;
+      els.video.playbackRate = nc.speed;
+      applyGain(nc);
+      S.playhead = projectStart(next) + Math.max(0, (ct - nc.in) / nc.speed);
+      gateAudio(nc, Math.max(0, (ct - nc.in) / nc.speed));
+      drawPreview();
+      updateTimeUI();
+      requestAnimationFrame(() => loop(token));
+      return;
+    }
     if (next < S.clips.length) { advance(next, token); return; }
     S.playhead = totalDuration();
     stopPlay();
@@ -1091,11 +1108,34 @@ function loop(token) {
     return;
   }
   S.playhead = projectStart(S.activeIndex) + (ct - clip.in) / clip.speed;
+  if (clip.out - ct < 2) prefetchNext(S.activeIndex);
   gateAudio(clip, (ct - clip.in) / clip.speed);
   syncOverlayVideos(S.playhead, true);
   drawPreview();
   updateTimeUI();
   requestAnimationFrame(() => loop(token));
+}
+
+function canFlow(a, b) {
+  return !!a && !!b && a.url === b.url && Math.abs(b.in - a.out) < 0.12 && !b.ended;
+}
+
+let preV = null;
+function prefetchNext(i) {
+  const cur = S.clips[i], nc = S.clips[i + 1];
+  if (!cur || !nc) return;
+  if (nc.url === cur.url) return;
+  if (!preV) {
+    preV = document.createElement('video');
+    preV.muted = true;
+    preV.playsInline = true;
+    preV.preload = 'auto';
+  }
+  if (preV.dataset.url !== nc.url) {
+    preV.dataset.url = nc.url;
+    preV.src = nc.url;
+    try { preV.load(); } catch (e) {}
+  }
 }
 
 async function advance(i, token) {
@@ -1900,12 +1940,20 @@ async function exportVideo() {
     for (let i = 0; i < S.clips.length; i++) {
       if (S.cancelExport) break;
       const clip = S.clips[i];
-      await loadClip(i);
-      els.video.muted = false;
-      els.video.playbackRate = clip.speed;
-      applyGain(clip);
-      await seekVideo(clip.in);
-      try { await els.video.play(); } catch (e) {}
+      const prevClip = i > 0 ? S.clips[i - 1] : null;
+      const flowing = canFlow(prevClip, clip) && !els.video.paused && !els.video.ended;
+      if (flowing) {
+        els.video.muted = false;
+        els.video.playbackRate = clip.speed;
+        applyGain(clip);
+      } else {
+        await loadClip(i);
+        els.video.muted = false;
+        els.video.playbackRate = clip.speed;
+        applyGain(clip);
+        await seekVideo(clip.in);
+        try { await els.video.play(); } catch (e) {}
+      }
       const clipLen = clipDur(clip);
       await new Promise((resolve) => {
         const step = () => {
@@ -1923,7 +1971,8 @@ async function exportVideo() {
         };
         requestAnimationFrame(step);
       });
-      els.video.pause();
+      const nextClip = S.clips[i + 1];
+      if (!canFlow(clip, nextClip)) els.video.pause();
       doneTime += clipLen;
     }
 
