@@ -66,6 +66,7 @@
   <section class="editor">
     <div class="tlbar" id="tlbar">
       <button class="tlbtn" data-tl="text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg><span>نص</span></button>
+      <button class="tlbtn" data-tl="panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/><circle cx="17" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg><span>تعديل</span></button>
       <button class="tlbtn" data-tl="split"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4 8h6M14 16h6"/></svg><span>تقسيم</span></button>
       <button class="tlbtn" data-tl="del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg><span>حذف</span></button>
       <button class="tlbtn" data-tl="dup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>نسخ</span></button>
@@ -101,6 +102,36 @@
 
 <video id="video" playsinline webkit-playsinline preload="auto"></video>
 <input type="file" id="fileInput" accept="video/*" multiple hidden>
+
+<!-- تعديل المقطع -->
+<div class="sheet" id="sheetClip">
+  <div class="sheet-head"><b>المقطع</b><button class="sheet-close" data-close>تم</button></div>
+  <div class="sheet-body">
+    <div class="prop" data-prop="scale">
+      <div class="prop-h"><span>الحجم (Scale)</span><b class="val" id="valScale">100%</b>
+        <button class="kfbtn" data-kf="scale" aria-label="keyframe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/></svg></button></div>
+      <input type="range" id="rngScale" min="20" max="300" step="1" value="100">
+    </div>
+    <div class="prop" data-prop="x">
+      <div class="prop-h"><span>الموضع X</span><b class="val" id="valX">0</b>
+        <button class="kfbtn" data-kf="x" aria-label="keyframe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/></svg></button></div>
+      <input type="range" id="rngX" min="-100" max="100" step="1" value="0">
+    </div>
+    <div class="prop" data-prop="y">
+      <div class="prop-h"><span>الموضع Y</span><b class="val" id="valY">0</b>
+        <button class="kfbtn" data-kf="y" aria-label="keyframe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/></svg></button></div>
+      <input type="range" id="rngY" min="-100" max="100" step="1" value="0">
+    </div>
+    <div class="prop" data-prop="rot">
+      <div class="prop-h"><span>الدوران</span><b class="val" id="valRot">0°</b>
+        <button class="kfbtn" data-kf="rot" aria-label="keyframe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/></svg></button></div>
+      <input type="range" id="rngRot" min="-180" max="180" step="1" value="0">
+    </div>
+    <div class="kflist" id="kfList"></div>
+    <button class="btn-ghost wide" id="clipReset">إرجاع الأصل</button>
+    <p class="hint">المعيّن ◆ بيضيف keyframe عند مؤشر التشغيل. أي تغيير بعد كده بيتحرّك بين النقاط بنعومة في المعاينة والتصدير.</p>
+  </div>
+</div>
 
 <!-- قص -->
 <div class="sheet" id="sheetTrim">

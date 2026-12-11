@@ -191,6 +191,7 @@ async function importFiles(files) {
       id: uid(), name: f.name, url, file: f,
       duration: meta.duration, w: meta.w, h: meta.h, thumb: meta.thumb,
       in: 0, out: meta.duration, speed: 1, volume: 1, muted: false, texts: [], peaks: null,
+      transform: { scale: 100, x: 0, y: 0, rot: 0 }, kf: { scale: [], x: [], y: [], rot: [] },
     });
     analyzeAudio(f).then((pk) => { if (pk) { S.clips[S.clips.length - 1].peaks = pk; renderTimeline(); } });
   }
@@ -230,7 +231,9 @@ function db() {
 function plainClip(c) {
   return { id: c.id, name: c.name, duration: c.duration, w: c.w, h: c.h, thumb: c.thumb,
     in: c.in, out: c.out, speed: c.speed, volume: c.volume, muted: c.muted,
-    texts: JSON.parse(JSON.stringify(c.texts || [])), peaks: c.peaks || null, file: c.file };
+    texts: JSON.parse(JSON.stringify(c.texts || [])), peaks: c.peaks || null, file: c.file,
+    transform: c.transform || { scale: 1, x: 0, y: 0, rot: 0 },
+    kf: c.kf || { scale: [], x: [], y: [], rot: [] } };
 }
 async function saveProject() {
   const d = await db(); if (!d) return;
@@ -429,14 +432,43 @@ function wrapLines(ctx, text, maxW) {
   return lines;
 }
 
+function propAt(clip, key, t, def) {
+  const arr = (clip && clip.kf && clip.kf[key]) || [];
+  if (!arr.length) {
+    const tr = clip && clip.transform;
+    return tr && typeof tr[key] === 'number' ? tr[key] : def;
+  }
+  if (t <= arr[0].t) return arr[0].v;
+  const last = arr[arr.length - 1];
+  if (t >= last.t) return last.v;
+  for (let i = 0; i < arr.length - 1; i++) {
+    const a = arr[i], b = arr[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      const e = k * k * (3 - 2 * k);
+      return a.v + (b.v - a.v) * e;
+    }
+  }
+  return def;
+}
+
 function drawFrame(ctx, video, clip, clipTime, W, H) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
   if (video && video.readyState >= 2 && video.videoWidth) {
     const vw = video.videoWidth, vh = video.videoHeight;
-    const sc = Math.min(W / vw, H / vh);
-    const dw = vw * sc, dh = vh * sc;
-    ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    const fit = Math.min(W / vw, H / vh);
+    const dw = vw * fit, dh = vh * fit;
+    const sc = propAt(clip, 'scale', clipTime, 100) / 100;
+    const px = propAt(clip, 'x', clipTime, 0) / 100 * W;
+    const py = propAt(clip, 'y', clipTime, 0) / 100 * H;
+    const rot = propAt(clip, 'rot', clipTime, 0) * Math.PI / 180;
+    ctx.save();
+    ctx.translate(W / 2 + px, H / 2 + py);
+    if (rot) ctx.rotate(rot);
+    if (sc !== 1) ctx.scale(sc, sc);
+    ctx.drawImage(video, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
   }
   if (!clip) return;
   for (const tx of clip.texts) {
@@ -1163,10 +1195,105 @@ async function init() {
     }
   }, { passive: false });
 
+  // لوحة المقطع: حجم/موضع/دوران + keyframes
+  const KF_KEYS = ['scale', 'x', 'y', 'rot'];
+  function clipLocalTime() {
+    const i = clipIndexAt(S.playhead);
+    if (i < 0) return 0;
+    return clamp(S.playhead - projectStart(i), 0, clipDur(S.clips[i]));
+  }
+  function paintPanel() {
+    const c = selectedClip();
+    if (!c) return;
+    const t = clipLocalTime();
+    const vals = {
+      scale: propAt(c, 'scale', t, 100), x: propAt(c, 'x', t, 0),
+      y: propAt(c, 'y', t, 0), rot: propAt(c, 'rot', t, 0),
+    };
+    $('#rngScale').value = Math.round(vals.scale);
+    $('#rngX').value = Math.round(vals.x);
+    $('#rngY').value = Math.round(vals.y);
+    $('#rngRot').value = Math.round(vals.rot);
+    $('#valScale').textContent = Math.round(vals.scale) + '%';
+    $('#valX').textContent = Math.round(vals.x);
+    $('#valY').textContent = Math.round(vals.y);
+    $('#valRot').textContent = Math.round(vals.rot) + '\u00b0';
+    const list = [];
+    KF_KEYS.forEach((k) => {
+      const arr = (c.kf && c.kf[k]) || [];
+      arr.forEach((kf, idx) => list.push({ k, idx, t: kf.t, v: kf.v }));
+    });
+    list.sort((a2, b2) => a2.t - b2.t);
+    $('#kfList').innerHTML = list.length
+      ? '<div class="kfhead">Keyframes</div>' + list.map((x) =>
+          '<button class="kfchip" data-kk="' + x.k + '" data-ki="' + x.idx + '">' +
+          '<span>' + ({ scale: 'حجم', x: 'X', y: 'Y', rot: 'دوران' })[x.k] + ' ' + fmt(x.t) + '</span>' +
+          '<i>' + Math.round(x.v) + '</i><em>×</em></button>').join('')
+      : '<div class="kfhint">مفيش keyframes لسه.</div>';
+  }
+  function setProp(k, v) {
+    const c = selectedClip();
+    if (!c) return;
+    const t = clipLocalTime();
+    const arr = (c.kf && c.kf[k]) || [];
+    c.transform[k] = v;
+    if (arr.length) {
+      const hit = arr.findIndex((x) => Math.abs(x.t - t) < 0.06);
+      if (hit >= 0) arr[hit].v = v;
+      else arr.push({ t, v });
+      arr.sort((a2, b2) => a2.t - b2.t);
+      c.kf[k] = arr;
+    }
+    scheduleSave();
+    drawPreview();
+    paintPanel();
+  }
+  function addKf(k) {
+    const c = selectedClip();
+    if (!c) return;
+    const t = clipLocalTime();
+    const cur = propAt(c, k, t, k === 'scale' ? 100 : 0);
+    const arr = c.kf[k] || (c.kf[k] = []);
+    const hit = arr.findIndex((x) => Math.abs(x.t - t) < 0.06);
+    if (hit >= 0) arr.splice(hit, 1);
+    else arr.push({ t, v: cur });
+    arr.sort((a2, b2) => a2.t - b2.t);
+    scheduleSave();
+    paintPanel();
+    toast(hit >= 0 ? 'اتشال الـkeyframe' : 'اتضاف keyframe');
+  }
+  $$('.kfbtn').forEach((b2) => b2.addEventListener('click', () => addKf(b2.dataset.kf)));
+  [['rngScale', 'scale'], ['rngX', 'x'], ['rngY', 'y'], ['rngRot', 'rot']].forEach(([id, k]) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', () => setProp(k, parseFloat(el.value)));
+  });
+  const kfList = document.getElementById('kfList');
+  if (kfList) kfList.addEventListener('click', (e) => {
+    const chip = e.target.closest('.kfchip');
+    if (!chip) return;
+    const c = selectedClip();
+    if (!c) return;
+    const k = chip.dataset.kk, idx = +chip.dataset.ki;
+    if (e.target.closest('em')) { c.kf[k].splice(idx, 1); scheduleSave(); paintPanel(); return; }
+    const t = c.kf[k][idx].t;
+    seekToProject(projectStart(S.clips.indexOf(c)) + t);
+    paintPanel();
+  });
+  const resetBtn = document.getElementById('clipReset');
+  if (resetBtn) resetBtn.addEventListener('click', () => {
+    const c = selectedClip();
+    if (!c) return;
+    pushUndo();
+    c.transform = { scale: 100, x: 0, y: 0, rot: 0 };
+    c.kf = { scale: [], x: [], y: [], rot: [] };
+    drawPreview(); paintPanel(); scheduleSave();
+  });
+
   $$('.tlbtn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const a2 = btn.dataset.tl;
-      if (a2 === 'text') openText();
+      if (a2 === 'panel') { if (!selectedClip()) { toast('اختار مقطع الأول'); return; } paintPanel(); openSheet('#sheetClip'); }
+      else if (a2 === 'text') openText();
       else if (a2 === 'split') splitAtPlayhead();
       else if (a2 === 'del') deleteClip();
       else if (a2 === 'dup') duplicateClip();
@@ -1293,7 +1420,7 @@ async function init() {
   window.__V = {
     state: S, importFiles, exportVideo, splitAtPlayhead, seekToProject,
     totalDuration, lastExport: null, lastExportBlob: null, drawPreview, addText, setSpeed,
-    saveProject, restoreProject, clearProject, openProject, newProject, showHome, renderHome,
+    saveProject, restoreProject, clearProject, openProject, newProject, showHome, renderHome, propAt,
   };
 }
 

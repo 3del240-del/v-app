@@ -275,3 +275,19 @@ textarea:focus{outline:none;border-color:var(--accent)}
   background:#fff;clip-path:polygon(0 0,100% 0,50% 100%)}
 
 .tools{display:none}
+
+/* ---------- clip panel ---------- */
+.prop{margin:12px 0}
+.prop-h{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim);font-weight:600;margin-bottom:4px}
+.prop-h .val{margin-inline-start:auto;color:var(--txt);font-variant-numeric:tabular-nums;direction:ltr;
+  background:var(--panel2);padding:2px 8px;border-radius:6px;font-size:12px}
+.kfbtn{width:34px;height:30px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);display:grid;place-items:center}
+.kfbtn svg{width:15px;height:15px;stroke:var(--dim);fill:none}
+.kfbtn:active{background:var(--panel3)}
+.kflist{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+.kfhead{width:100%;font-size:11.5px;color:var(--dim2);font-weight:700;margin-bottom:2px}
+.kfhint{font-size:12px;color:var(--dim2)}
+.kfchip{display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;padding:6px 9px;font-size:11.5px;color:var(--txt)}
+.kfchip i{font-style:normal;color:var(--accent);font-weight:700}
+.kfchip em{font-style:normal;color:var(--danger);font-weight:700}
