@@ -425,7 +425,8 @@ window.addEventListener('pagehide', () => { if (S.clips.length) { clearTimeout(s
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.clips.length) saveProject(); });
 
 /* ============ rendering ============ */
-const FONT_FAMILIES = ['Cairo', 'Tajawal', 'Almarai', 'Amiri', 'Rubik', 'Changa', 'El Messiri', 'Reem Kufi', 'Baloo Bhaijaan 2', 'Noto Kufi Arabic', 'Noto Naskh Arabic'];
+const FONT_FAMILIES = ['Cairo', 'Tajawal', 'Almarai', 'Amiri', 'Rubik', 'Changa', 'El Messiri', 'Reem Kufi', 'Baloo Bhaijaan 2', 'Noto Kufi Arabic', 'Noto Naskh Arabic',
+  'Inter', 'Roboto', 'Poppins', 'Montserrat', 'Oswald', 'Bebas Neue', 'Playfair Display'];
 function fontStack(fam) {
   return '"' + (fam || 'Cairo') + '", "Noto Sans Arabic", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 }
@@ -493,7 +494,7 @@ function propAt(clip, key, t, def) {
   return def;
 }
 
-function drawFrame(ctx, video, clip, clipTime, W, H) {
+function drawFrame(ctx, video, clip, clipTime, W, H, opts) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
   if (video && video.readyState >= 2 && video.videoWidth) {
@@ -525,6 +526,7 @@ function drawFrame(ctx, video, clip, clipTime, W, H) {
     }
   }
   if (!clip) return;
+  if (opts && opts.noText) return;
   for (const tx of clip.texts) {
     if (clipTime < tx.start - 0.02 || clipTime > tx.end + 0.02) continue;
     const size = Math.round(tx.size / 100 * H);
@@ -773,7 +775,11 @@ function pushUndo() {
   scheduleSave();
   S.undo.push(JSON.stringify(S.clips.map((c) => ({
     id: c.id, name: c.name, url: c.url, duration: c.duration, w: c.w, h: c.h, thumb: c.thumb,
-    in: c.in, out: c.out, speed: c.speed, volume: c.volume, muted: c.muted, texts: c.texts,
+    in: c.in, out: c.out, speed: c.speed, volume: c.volume, muted: c.muted,
+    texts: JSON.parse(JSON.stringify(c.texts || [])), peaks: c.peaks || null,
+    transform: { scale: 100, x: 0, y: 0, rot: 0, ...(c.transform || {}) },
+    kf: JSON.parse(JSON.stringify(c.kf || { scale: [], x: [], y: [], rot: [] })),
+    color: { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0, ...(c.color || {}) },
   }))));
   if (S.undo.length > 30) S.undo.shift();
 }
@@ -901,6 +907,26 @@ function requireClip() {
   return c;
 }
 
+function splitKf(clip, local, side) {
+  const tr = clip.transform || {};
+  const out = {};
+  for (const k of ['scale', 'x', 'y', 'rot']) {
+    const arr = (clip.kf && clip.kf[k]) || [];
+    if (!arr.length) { out[k] = []; continue; }
+    const vCut = propAt(clip, k, local, typeof tr[k] === 'number' ? tr[k] : 0);
+    if (side === 'left') {
+      const pts = arr.filter((p) => p.t < local - 1e-6).map((p) => ({ t: p.t, v: p.v }));
+      if (arr.some((p) => p.t >= local - 1e-6)) pts.push({ t: Math.min(local, arr[arr.length - 1].t), v: vCut });
+      out[k] = pts;
+    } else {
+      const pts = arr.filter((p) => p.t > local + 1e-6).map((p) => ({ t: p.t - local, v: p.v }));
+      if (arr.some((p) => p.t <= local + 1e-6)) pts.unshift({ t: 0, v: vCut });
+      out[k] = pts;
+    }
+  }
+  return out;
+}
+
 function splitAtPlayhead() {
   if (!S.clips.length) return;
   const idx = clipIndexAt(S.playhead);
@@ -911,11 +937,14 @@ function splitAtPlayhead() {
   if (local < 0.15 || local > clipDur(c) - 0.15) { toast('حرّك المؤشر جوه المقطع'); return; }
   const cutSrc = c.in + local * c.speed;
   pushUndo();
+  const kfL = splitKf(c, local, 'left');
+  const kfR = splitKf(c, local, 'right');
   const right = {
-    ...c, id: uid(), in: cutSrc, out: c.out,
+    ...c, id: uid(), in: cutSrc, out: c.out, kf: kfR,
     texts: c.texts.filter((t) => t.end > local).map((t) => ({ ...t, id: uid(), start: Math.max(0, t.start - local), end: t.end - local })),
   };
   c.out = cutSrc;
+  c.kf = kfL;
   c.texts = c.texts.filter((t) => t.start < local).map((t) => ({ ...t, end: Math.min(t.end, local) }));
   S.clips.splice(idx + 1, 0, right);
   S.selectedId = right.id;
@@ -1061,6 +1090,8 @@ function selectText(t) {
   $('#textSizeLbl').textContent = t.size;
   $$('#textPos button').forEach((b) => b.classList.toggle('on', Math.abs(parseFloat(b.dataset.y) - t.y) < 0.12));
   $$('#textColor button').forEach((b) => b.classList.toggle('on', b.dataset.color === t.color));
+  const cpSel = $('#textColorPick');
+  if (cpSel && /^#[0-9a-f]{6}$/i.test(t.color || '')) cpSel.value = t.color;
   $$('#fontList button').forEach((b) => b.classList.toggle('on', b.dataset.font === (t.font || 'Cairo')));
   renderTextList();
   renderTextLane();
@@ -1099,6 +1130,239 @@ function addText() {
   const idx = S.clips.indexOf(c);
   seekToProject(projectStart(idx) + s + 0.05);
   toast('اتضاف النص');
+}
+
+/* --- معالجة: عكس + تجميد إطار --- */
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+function busyStart(title) {
+  S.exporting = true;
+  S.cancelExport = false;
+  const t = $('#expTitle');
+  if (t) t.textContent = title;
+  $('#expFill').style.width = '0%';
+  $('#expPct').textContent = '0%';
+  openSheet('#exportModal');
+  els.exportBtn.disabled = true;
+}
+
+function busySet(pct) {
+  $('#expFill').style.width = Math.round(pct * 100) + '%';
+  $('#expPct').textContent = Math.round(pct * 100) + '%';
+}
+
+function busyEnd() {
+  S.exporting = false;
+  S.cancelExport = false;
+  closeSheets();
+  const t = $('#expTitle');
+  if (t) t.textContent = 'جاري التصدير…';
+  els.exportBtn.disabled = !S.clips.length;
+}
+
+function evenSize(w, h, cap) {
+  const k = Math.min(1, (cap || 1080) / Math.max(w, h));
+  let W = Math.round(w * k), H = Math.round(h * k);
+  W -= W % 2; H -= H % 2;
+  return { W: Math.max(2, W), H: Math.max(2, H) };
+}
+
+function recordCanvas(canvas, fps, audioTrack, drawLoop) {
+  const stream = canvas.captureStream(fps);
+  if (audioTrack) stream.addTrack(audioTrack);
+  const pick = pickMime();
+  const opts = { videoBitsPerSecond: 6000000 };
+  if (audioTrack) opts.audioBitsPerSecond = 128000;
+  if (pick.mime) opts.mimeType = pick.mime;
+  const rec = new MediaRecorder(stream, opts);
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  const stopped = new Promise((res) => { rec.onstop = res; });
+  rec.start(200);
+  return drawLoop().then(async () => {
+    await sleep(160);
+    rec.stop();
+    await stopped;
+    if (audioTrack) { try { audioTrack.stop(); } catch (e) {} }
+    return new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+  });
+}
+
+async function reversedAudioTrack(clip) {
+  try {
+    ensureAudio();
+    if (!audioCtx || clip.muted || clip.volume <= 0) return null;
+    const res = await fetch(clip.url);
+    const raw = await res.arrayBuffer();
+    const buf = await audioCtx.decodeAudioData(raw);
+    const sr = buf.sampleRate;
+    const s0 = Math.max(0, Math.floor(clip.in * sr));
+    const s1 = Math.min(buf.length, Math.floor(clip.out * sr));
+    const n = Math.max(1, s1 - s0);
+    const rev = audioCtx.createBuffer(buf.numberOfChannels, n, sr);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const src = buf.getChannelData(ch), dst = rev.getChannelData(ch);
+      for (let i = 0; i < n; i++) dst[i] = src[s1 - 1 - i];
+    }
+    const dest = audioCtx.createMediaStreamDestination();
+    const gain = audioCtx.createGain();
+    gain.gain.value = clip.volume;
+    const src2 = audioCtx.createBufferSource();
+    src2.buffer = rev;
+    src2.connect(gain);
+    gain.connect(dest);
+    src2.start();
+    return dest.stream.getAudioTracks()[0];
+  } catch (e) { return null; }
+}
+
+function seekOtherVideo(v, t) {
+  return new Promise((res) => {
+    let done = false;
+    const fin = () => { if (done) return; done = true; v.removeEventListener('seeked', fin); res(); };
+    v.addEventListener('seeked', fin);
+    setTimeout(fin, 1200);
+    try { v.currentTime = t; } catch (e) { fin(); }
+  });
+}
+
+async function grabFrames(clip, fps, W, H, onProgress) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = clip.url;
+  await once(v, 'loadedmetadata', 12000);
+  await seekOtherVideo(v, clip.in);
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d', { alpha: false });
+  const frames = [];
+  const limit = Math.min(1200, Math.max(4, Math.round((clip.out - clip.in) * 30)));
+  return new Promise((resolve) => {
+    let finished = false;
+    const fin = () => {
+      if (finished) return;
+      finished = true;
+      try { v.pause(); } catch (e) {}
+      resolve(frames);
+    };
+    const grab = () => {
+      if (finished) return;
+      try { cx.drawImage(v, 0, 0, W, H); frames.push(cv.toDataURL('image/jpeg', 0.9)); } catch (e) {}
+      onProgress(frames.length);
+      if (v.currentTime >= clip.out - 0.03 || frames.length >= limit) { fin(); return; }
+      if (typeof v.requestVideoFrameCallback === 'function') v.requestVideoFrameCallback(grab);
+      else setTimeout(grab, 1000 / fps);
+    };
+    v.play().then(() => {
+      if (typeof v.requestVideoFrameCallback === 'function') v.requestVideoFrameCallback(grab);
+      else setTimeout(grab, 1000 / fps);
+    }).catch(fin);
+    setTimeout(fin, Math.min(60000, (clip.out - clip.in) * 1000 * 2 + 5000));
+  });
+}
+
+function loadImage(src) {
+  return new Promise((res) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => res(null);
+    img.src = src;
+  });
+}
+
+async function reverseClip() {
+  const c = selectedClip();
+  if (!c) { toast('اختار مقطع الأول'); return; }
+  if (S.exporting) return;
+  const idx = S.clips.indexOf(c);
+  const dur = Math.max(0.2, clipDur(c));
+  const { W, H } = evenSize(c.w || S.res.w, c.h || S.res.h, 1080);
+  const fps = 30;
+  busyStart('بقلب المقطع…');
+  const frames = await grabFrames(c, fps, W, H, (n) => busySet(Math.min(0.5, n / (dur * 30) * 0.5)));
+  if (S.cancelExport || frames.length < 2) { busyEnd(); toast('اتلغى العكس'); return; }
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const audioTrack = await reversedAudioTrack(c);
+  const step = dur / frames.length;
+  const blob = await recordCanvas(canvas, fps, audioTrack, async () => {
+    const t0 = performance.now();
+    for (let i = 0; i < frames.length; i++) {
+      if (S.cancelExport) break;
+      const img = await loadImage(frames[frames.length - 1 - i]);
+      if (img) ctx.drawImage(img, 0, 0, W, H);
+      busySet(0.5 + 0.5 * (i / frames.length));
+      const wait = t0 + i * step * 1000 - performance.now();
+      if (wait > 0) await sleep(wait);
+    }
+  });
+  if (S.cancelExport || !blob || !blob.size) { busyEnd(); toast('اتلغى العكس'); return; }
+  const file = new File([blob], 'reverse-' + (c.name || 'clip'), { type: blob.type });
+  const url = URL.createObjectURL(file);
+  const meta = await probe(url);
+  if (!meta) { busyEnd(); toast('مش قادر أجهّز المقطع المعكوس'); return; }
+  pushUndo();
+  const nc = {
+    id: uid(), name: 'عكس — ' + (c.name || ''), url, file,
+    duration: meta.duration, w: meta.w, h: meta.h, thumb: meta.thumb,
+    in: 0, out: meta.duration, speed: 1, volume: c.volume, muted: c.muted, texts: [], peaks: null,
+    transform: { scale: 100, x: 0, y: 0, rot: 0 }, kf: { scale: [], x: [], y: [], rot: [] },
+    color: { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 },
+  };
+  S.clips.splice(idx, 1, nc);
+  S.selectedId = nc.id;
+  analyzeAudio(file).then((pk) => { if (pk) { nc.peaks = pk; renderTimeline(); } });
+  busyEnd();
+  renderAll();
+  await seekToProject(projectStart(idx));
+  toast('اتعمل العكس');
+}
+
+async function freezeFrame() {
+  if (S.exporting) return;
+  const i = clipIndexAt(S.playhead);
+  const c = S.clips[i];
+  if (!c) { toast('حط المؤشر على إطار الأول'); return; }
+  const local = clamp(S.playhead - projectStart(i), 0, Math.max(0, clipDur(c) - 0.02));
+  const { W, H } = evenSize(c.w || S.res.w, c.h || S.res.h, 1080);
+  const still = document.createElement('canvas');
+  still.width = W; still.height = H;
+  drawFrame(still.getContext('2d', { alpha: false }), els.video, c, local, W, H, { noText: true });
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const dur = 2, fps = 30;
+  const totalFrames = Math.round(dur * fps);
+  busyStart('بجمّد الإطار…');
+  const blob = await recordCanvas(canvas, fps, null, async () => {
+    const t0 = performance.now();
+    for (let k = 0; k <= totalFrames; k++) {
+      if (S.cancelExport) break;
+      ctx.drawImage(still, 0, 0);
+      busySet(k / totalFrames);
+      const wait = t0 + (k / fps) * 1000 - performance.now();
+      if (wait > 0) await sleep(wait);
+    }
+  });
+  if (S.cancelExport || !blob || !blob.size) { busyEnd(); toast('اتلغى التجميد'); return; }
+  const file = new File([blob], 'freeze-' + (c.name || 'clip'), { type: blob.type });
+  const url = URL.createObjectURL(file);
+  const meta = await probe(url);
+  if (!meta) { busyEnd(); toast('مش قادر أجمّد الإطار'); return; }
+  pushUndo();
+  const nc = {
+    id: uid(), name: 'إطار مجمّد', url, file,
+    duration: meta.duration, w: meta.w, h: meta.h, thumb: meta.thumb,
+    in: 0, out: meta.duration, speed: 1, volume: 0, muted: true, texts: [], peaks: null,
+    transform: { scale: 100, x: 0, y: 0, rot: 0 }, kf: { scale: [], x: [], y: [], rot: [] },
+    color: { bright: 100, contrast: 100, sat: 100, temp: 0, vig: 0 },
+  };
+  S.clips.splice(i + 1, 0, nc);
+  S.selectedId = nc.id;
+  busyEnd();
+  renderAll();
+  await seekToProject(projectStart(i + 1));
+  toast('اتضاف إطار مجمّد ٢ ثانية');
 }
 
 /* --- speed --- */
@@ -1213,6 +1477,8 @@ async function exportVideo() {
     rec.onstop = () => stopResolve();
     rec.start(200);
 
+    const expTitleEl = $('#expTitle');
+    if (expTitleEl) expTitleEl.textContent = 'جاري التصدير…';
     openSheet('#exportModal');
     $('#expFill').style.width = '0%';
     $('#expPct').textContent = '0%';
@@ -1569,6 +1835,8 @@ async function init() {
       else if (a2 === 'trim') openTrim();
       else if (a2 === 'speed') openSpeed();
       else if (a2 === 'vol') openVol();
+      else if (a2 === 'reverse') reverseClip();
+      else if (a2 === 'freeze') freezeFrame();
       else if (a2 === 'add') els.fileInput.click();
     });
   });
@@ -1611,6 +1879,16 @@ async function init() {
     textEdit.color = b.dataset.color;
     $$('#textColor button').forEach((x) => x.classList.toggle('on', x === b));
     styleSelected('color', textEdit.color);
+  }));
+  const colorPick = $('#textColorPick');
+  if (colorPick) colorPick.addEventListener('input', () => {
+    textEdit.color = colorPick.value;
+    $$('#textColor button').forEach((x) => x.classList.toggle('on', x.dataset.color === colorPick.value));
+    styleSelected('color', colorPick.value);
+  });
+  $$('#textColor button').forEach((b) => b.addEventListener('click', () => {
+    const cp = $('#textColorPick');
+    if (cp) cp.value = b.dataset.color;
   }));
   $$('#fontList button').forEach((b) => b.addEventListener('click', () => {
     textEdit.font = b.dataset.font;
@@ -1727,6 +2005,7 @@ async function init() {
     totalDuration, lastExport: null, lastExportBlob: null, drawPreview, addText, setSpeed,
     saveProject, restoreProject, clearProject, openProject, newProject, showHome, renderHome, propAt,
     renderTimeline, renderTextLane, textBox, hitText, selectText,
+    reverseClip, freezeFrame,
   };
 }
 

@@ -15,7 +15,7 @@
 <meta name="apple-mobile-web-app-title" content="V">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;900&family=Tajawal:wght@700;900&family=Almarai:wght@700;800&family=Amiri:wght@700&family=Rubik:wght@700;900&family=Changa:wght@700;800&family=El+Messiri:wght@700&family=Reem+Kufi:wght@700&family=Baloo+Bhaijaan+2:wght@700;800&family=Noto+Kufi+Arabic:wght@700;800&family=Noto+Naskh+Arabic:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;900&family=Tajawal:wght@700;900&family=Almarai:wght@700;800&family=Amiri:wght@700&family=Rubik:wght@700;900&family=Changa:wght@700;800&family=El+Messiri:wght@700&family=Reem+Kufi:wght@700&family=Baloo+Bhaijaan+2:wght@700;800&family=Noto+Kufi+Arabic:wght@700;800&family=Noto+Naskh+Arabic:wght@700&family=Inter:wght@700;900&family=Roboto:wght@700;900&family=Poppins:wght@700;900&family=Montserrat:wght@700;900&family=Oswald:wght@700&family=Bebas+Neue&family=Playfair+Display:wght@700;900&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -74,6 +74,8 @@
       <button class="tlbtn" data-tl="split"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4 8h6M14 16h6"/></svg><span>تقسيم</span></button>
       <button class="tlbtn" data-tl="del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg><span>حذف</span></button>
       <button class="tlbtn" data-tl="dup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>نسخ</span></button>
+      <button class="tlbtn" data-tl="reverse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>عكس</span></button>
+      <button class="tlbtn" data-tl="freeze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.2"/><path d="M8 6l1.5-2h5L16 6"/></svg><span>تجميد</span></button>
       <button class="tlbtn" data-tl="trim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg><span>قص</span></button>
       <button class="tlbtn" data-tl="speed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg><span>سرعة</span></button>
       <button class="tlbtn" data-tl="vol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg><span>صوت</span></button>
@@ -169,7 +171,7 @@
     <div class="row"><span>الحجم</span><span class="val" id="textSizeLbl">8</span></div>
     <input type="range" id="textSize" min="3" max="16" step="0.5" value="8">
     <div class="row"><span>الخط</span></div>
-    <div class="chips fonts" id="fontList"><button data-font="Cairo" style="font-family:'Cairo';font-weight:700">القاهرة</button><button data-font="Tajawal" style="font-family:'Tajawal';font-weight:700">تجوّل</button><button data-font="Almarai" style="font-family:'Almarai';font-weight:700">المراعي</button><button data-font="Amiri" style="font-family:'Amiri';font-weight:700">أميري</button><button data-font="Rubik" style="font-family:'Rubik';font-weight:700">روبيك</button><button data-font="Changa" style="font-family:'Changa';font-weight:700">تشانغا</button><button data-font="El Messiri" style="font-family:'El Messiri';font-weight:700">المسيري</button><button data-font="Reem Kufi" style="font-family:'Reem Kufi';font-weight:700">ريم كوفي</button><button data-font="Baloo Bhaijaan 2" style="font-family:'Baloo Bhaijaan 2';font-weight:700">بالو</button><button data-font="Noto Kufi Arabic" style="font-family:'Noto Kufi Arabic';font-weight:700">كوفي</button><button data-font="Noto Naskh Arabic" style="font-family:'Noto Naskh Arabic';font-weight:700">نسخ</button></div>
+    <div class="chips fonts" id="fontList"><button data-font="Inter" style="font-family:'Inter'">Inter</button><button data-font="Roboto" style="font-family:'Roboto'">Roboto</button><button data-font="Poppins" style="font-family:'Poppins'">Poppins</button><button data-font="Montserrat" style="font-family:'Montserrat'">Montserrat</button><button data-font="Oswald" style="font-family:'Oswald'">Oswald</button><button data-font="Bebas Neue" style="font-family:'Bebas Neue'">Bebas</button><button data-font="Playfair Display" style="font-family:'Playfair Display'">Playfair</button><button data-font="Cairo" style="font-family:'Cairo';font-weight:700">القاهرة</button><button data-font="Tajawal" style="font-family:'Tajawal';font-weight:700">تجوّل</button><button data-font="Almarai" style="font-family:'Almarai';font-weight:700">المراعي</button><button data-font="Amiri" style="font-family:'Amiri';font-weight:700">أميري</button><button data-font="Rubik" style="font-family:'Rubik';font-weight:700">روبيك</button><button data-font="Changa" style="font-family:'Changa';font-weight:700">تشانغا</button><button data-font="El Messiri" style="font-family:'El Messiri';font-weight:700">المسيري</button><button data-font="Reem Kufi" style="font-family:'Reem Kufi';font-weight:700">ريم كوفي</button><button data-font="Baloo Bhaijaan 2" style="font-family:'Baloo Bhaijaan 2';font-weight:700">بالو</button><button data-font="Noto Kufi Arabic" style="font-family:'Noto Kufi Arabic';font-weight:700">كوفي</button><button data-font="Noto Naskh Arabic" style="font-family:'Noto Naskh Arabic';font-weight:700">نسخ</button></div>
     <div class="row"><span>المكان</span></div>
     <div class="chips" id="textPos">
       <button data-y="0.16">أعلى</button><button data-y="0.5" class="on">وسط</button><button data-y="0.86">أسفل</button>
@@ -181,6 +183,7 @@
       <button data-color="#7c5cff" style="--c:#7c5cff"></button>
       <button data-color="#25d366" style="--c:#25d366"></button>
       <button data-color="#ff4d6d" style="--c:#ff4d6d"></button>
+      <input type="color" id="textColorPick" value="#ffffff" aria-label="لون مخصص">
     </div>
     <div class="row"><span>يظهر من</span><span class="val" id="textStartLbl">0:00</span></div>
     <input type="range" id="textStart" min="0" max="10" step="0.1" value="0">
@@ -248,7 +251,7 @@
 <!-- تصدير -->
 <div class="modal" id="exportModal">
   <div class="modal-box">
-    <b>جاري التصدير…</b>
+    <b id="expTitle">جاري التصدير…</b>
     <div class="bar"><div class="bar-fill" id="expFill"></div></div>
     <p class="pct" id="expPct">0%</p>
     <p class="hint">سيب التطبيق مفتوح في المقدمة. التصدير بيمشي بسرعة الفيديو نفسه.</p>
