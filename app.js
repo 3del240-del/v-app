@@ -42,6 +42,7 @@ const S = {
   undo: [],
   scrubbing: false,
   exportOpts: { long: 720, fps: 30, bitrate: 4000000 },
+  textSel: null,
 };
 
 const els = {
@@ -53,6 +54,7 @@ const els = {
   tlRuler: $('#tlRuler'),
   laneVideo: $('#laneVideo'),
   laneAudio: $('#laneAudio'),
+  laneText: $('#laneText'),
   playhead: $('#playhead'),
   playBtn: $('#playBtn'),
   timeLabel: $('#timeLabel'),
@@ -418,10 +420,45 @@ async function clearProject() {
     try { const tx = d.transaction(STORE, 'readwrite'); tx.objectStore(STORE).delete(S.projectId); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
   });
 }
+loadFonts();
 window.addEventListener('pagehide', () => { if (S.clips.length) { clearTimeout(saveT); saveProject(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.clips.length) saveProject(); });
 
 /* ============ rendering ============ */
+const FONT_FAMILIES = ['Cairo', 'Tajawal', 'Almarai', 'Amiri', 'Rubik', 'Changa', 'El Messiri', 'Reem Kufi', 'Baloo Bhaijaan 2', 'Noto Kufi Arabic', 'Noto Naskh Arabic'];
+function fontStack(fam) {
+  return '"' + (fam || 'Cairo') + '", "Noto Sans Arabic", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+}
+function textX(tx) { return typeof tx.x === 'number' ? tx.x : 0.5; }
+function textBox(ctx, tx, W, H) {
+  const size = Math.round(tx.size / 100 * H);
+  ctx.font = '900 ' + size + 'px ' + fontStack(tx.font);
+  const lines = wrapLines(ctx, tx.text, W * 0.9);
+  let maxw = 0;
+  for (const l of lines) maxw = Math.max(maxw, ctx.measureText(l).width);
+  const lineH = size * 1.3;
+  const bh = Math.max(size, lines.length * lineH);
+  const cx = textX(tx) * W, cy = tx.y * H;
+  return { x: cx - maxw / 2, y: cy - bh / 2, w: maxw, h: bh, cx, cy };
+}
+function hitText(clip, lt, px, py) {
+  if (!clip || !clip.texts) return null;
+  for (let k = clip.texts.length - 1; k >= 0; k--) {
+    const tx = clip.texts[k];
+    if (lt < tx.start - 0.02 || lt > tx.end + 0.02) continue;
+    const b = textBox(pctx, tx, S.res.w, S.res.h);
+    const pad = 14;
+    if (px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad) return tx;
+  }
+  return null;
+}
+async function loadFonts() {
+  if (!document.fonts || !document.fonts.load) return;
+  try {
+    await Promise.all(FONT_FAMILIES.map((f) => document.fonts.load('900 48px "' + f + '"', 'أبجد هوز')));
+  } catch (e) {}
+}
+
 function wrapLines(ctx, text, maxW) {
   const words = String(text).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -491,7 +528,8 @@ function drawFrame(ctx, video, clip, clipTime, W, H) {
   for (const tx of clip.texts) {
     if (clipTime < tx.start - 0.02 || clipTime > tx.end + 0.02) continue;
     const size = Math.round(tx.size / 100 * H);
-    ctx.font = `800 ${size}px "Noto Sans Arabic", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+    ctx.font = '900 ' + size + 'px ' + fontStack(tx.font);
+    const txc = textX(tx) * W;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.direction = 'rtl';
@@ -503,9 +541,9 @@ function drawFrame(ctx, video, clip, clipTime, W, H) {
       ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(3, size * 0.13);
       ctx.strokeStyle = 'rgba(0,0,0,.62)';
-      ctx.strokeText(line, W / 2, y, maxW);
+      ctx.strokeText(line, txc, y, maxW);
       ctx.fillStyle = tx.color || '#fff';
-      ctx.fillText(line, W / 2, y, maxW);
+      ctx.fillText(line, txc, y, maxW);
       y += lineH;
     }
   }
@@ -521,6 +559,18 @@ function drawPreview() {
   }
   const local = Math.max(0, S.playhead - projectStart(idx));
   drawFrame(pctx, els.video, clip, local, S.res.w, S.res.h);
+  if (S.textSel) {
+    const sel = clip.texts.find((t) => t.id === S.textSel);
+    if (sel && local >= sel.start - 0.02 && local <= sel.end + 0.02) {
+      const b = textBox(pctx, sel, S.res.w, S.res.h);
+      pctx.save();
+      pctx.strokeStyle = 'rgba(120,140,255,.95)';
+      pctx.lineWidth = Math.max(2, S.res.w / 320);
+      pctx.setLineDash([8, 6]);
+      pctx.strokeRect(b.x - 8, b.y - 8, b.w + 16, b.h + 16);
+      pctx.restore();
+    }
+  }
 }
 
 const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/></svg>';
@@ -607,8 +657,42 @@ function renderTimeline() {
     return '<div class="tla' + (c.id === S.selectedId ? ' sel' : '') + '" data-id="' + c.id + '" style="left:' + (st[i] * PPS).toFixed(1) + 'px;width:' + w.toFixed(1) + 'px">' +
       '<canvas data-clip="' + c.id + '"></canvas></div>';
   }).join('');
+  renderTextLane();
   drawWaves();
   followPlayhead();
+}
+
+function renderTextLane() {
+  const lane = els.laneText;
+  if (!lane) return;
+  let out = '';
+  S.clips.forEach((cl, i) => {
+    const base = projectStart(i);
+    (cl.texts || []).forEach((tx) => {
+      const left = (base + tx.start) * PPS;
+      const w = Math.max(16, (tx.end - tx.start) * PPS);
+      out += '<div class="tlt' + (tx.id === S.textSel ? ' sel' : '') + '" data-clip="' + cl.id + '" data-tx="' + tx.id + '"' +
+        ' style="left:' + left.toFixed(1) + 'px;width:' + w.toFixed(1) + 'px"><i class="l"></i><span></span><i class="r"></i></div>';
+    });
+  });
+  lane.innerHTML = out;
+  $$('.tlt', lane).forEach((el) => {
+    const cl = S.clips.find((x) => x.id === el.dataset.clip);
+    const tx = cl && cl.texts.find((t) => t.id === el.dataset.tx);
+    if (tx) el.querySelector('span').textContent = tx.text;
+  });
+}
+
+function layoutTextLane() {
+  if (!els.laneText) return;
+  $$('.tlt', els.laneText).forEach((el) => {
+    const cl = S.clips.find((x) => x.id === el.dataset.clip);
+    const tx = cl && cl.texts.find((t) => t.id === el.dataset.tx);
+    if (!tx) return;
+    const base = projectStart(S.clips.indexOf(cl));
+    el.style.left = ((base + tx.start) * PPS).toFixed(1) + 'px';
+    el.style.width = Math.max(16, (tx.end - tx.start) * PPS).toFixed(1) + 'px';
+  });
 }
 
 function updateTimeUI() {
@@ -925,7 +1009,7 @@ function applyTrimLive() {
 
 /* --- text --- */
 let textTarget = null;
-let textEdit = { y: 0.5, color: '#ffffff' };
+let textEdit = { y: 0.5, color: '#ffffff', font: 'Cairo' };
 
 function openText() {
   const c = requireClip();
@@ -951,12 +1035,18 @@ function renderTextList() {
   if (!textTarget) return;
   textTarget.texts.forEach((t) => {
     const el = document.createElement('div');
-    el.className = 'text-item';
+    el.className = 'text-item' + (t.id === S.textSel ? ' sel' : '');
     el.innerHTML = '<span></span><button>حذف</button>';
     el.querySelector('span').textContent = t.text;
+    el.querySelector('span').style.fontFamily = fontStack(t.font);
+    el.addEventListener('click', (ev) => {
+      if (ev.target.tagName === 'BUTTON') return;
+      selectText(t);
+    });
     el.querySelector('button').addEventListener('click', () => {
       pushUndo();
       textTarget.texts = textTarget.texts.filter((x) => x.id !== t.id);
+      if (S.textSel === t.id) S.textSel = null;
       renderTextList();
       renderTimeline();
       drawPreview();
@@ -964,6 +1054,31 @@ function renderTextList() {
     list.appendChild(el);
   });
 }
+function selectText(t) {
+  S.textSel = t.id;
+  textEdit = { y: t.y, color: t.color, font: t.font || 'Cairo' };
+  $('#textSize').value = t.size;
+  $('#textSizeLbl').textContent = t.size;
+  $$('#textPos button').forEach((b) => b.classList.toggle('on', Math.abs(parseFloat(b.dataset.y) - t.y) < 0.12));
+  $$('#textColor button').forEach((b) => b.classList.toggle('on', b.dataset.color === t.color));
+  $$('#fontList button').forEach((b) => b.classList.toggle('on', b.dataset.font === (t.font || 'Cairo')));
+  renderTextList();
+  renderTextLane();
+  drawPreview();
+}
+
+function styleSelected(key, val) {
+  if (!S.textSel) return false;
+  const c = textTarget || selectedClip();
+  const t = c && c.texts.find((x) => x.id === S.textSel);
+  if (!t) return false;
+  t[key] = val;
+  scheduleSave();
+  renderTextLane();
+  drawPreview();
+  return true;
+}
+
 function addText() {
   const c = textTarget;
   if (!c) return;
@@ -976,7 +1091,7 @@ function addText() {
   pushUndo();
   c.texts.push({
     id: uid(), text, size: parseFloat($('#textSize').value),
-    color: textEdit.color, y: textEdit.y, start: s, end: e,
+    color: textEdit.color, y: textEdit.y, x: 0.5, font: textEdit.font, start: s, end: e,
   });
   $('#textInput').value = '';
   renderTextList();
@@ -1077,6 +1192,7 @@ async function exportVideo() {
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d', { alpha: false });
 
+  try { await loadFonts(); } catch (e) {}
   const pick = pickMime();
   const mime = pick.mime;
   const total = totalDuration();
@@ -1221,6 +1337,106 @@ async function init() {
       followPlayhead(true);
     }
   }, { passive: false });
+
+  // مسار النص: سحب المقطع نفسه أو أطرافه
+  let tDrag = null;
+  const laneTextEl = els.laneText;
+  if (laneTextEl) {
+    laneTextEl.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest('.tlt');
+      if (!el) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const cl = S.clips.find((x) => x.id === el.dataset.clip);
+      const tx = cl && cl.texts.find((t) => t.id === el.dataset.tx);
+      if (!tx) return;
+      S.selectedId = cl.id;
+      S.textSel = tx.id;
+      selectClip(cl.id);
+      renderTextLane();
+      const idx = S.clips.indexOf(cl);
+      const lt = tx.start;
+      seekToProject(projectStart(idx) + lt + 0.02);
+      const mode = e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'move';
+      tDrag = { mode, x0: e.clientX, s0: tx.start, e0: tx.end, tx, cl, el, moved: false };
+      document.addEventListener('pointermove', tMove);
+      document.addEventListener('pointerup', tEnd);
+      document.addEventListener('pointercancel', tEnd);
+    });
+    function tMove(e) {
+      if (!tDrag) return;
+      const dx = (e.clientX - tDrag.x0) / PPS;
+      if (!tDrag.moved && Math.abs(e.clientX - tDrag.x0) < 4) return;
+      if (!tDrag.moved) { tDrag.moved = true; pushUndo(); }
+      const d = clipDur(tDrag.cl);
+      const tx = tDrag.tx;
+      if (tDrag.mode === 'move') {
+        const len = Math.max(0.2, tDrag.e0 - tDrag.s0);
+        const s = clamp(tDrag.s0 + dx, 0, Math.max(0, d - len));
+        tx.start = s; tx.end = s + len;
+      } else if (tDrag.mode === 'l') {
+        tx.start = clamp(tDrag.s0 + dx, 0, tx.end - 0.2);
+      } else {
+        tx.end = clamp(tDrag.e0 + dx, tx.start + 0.2, d);
+      }
+      layoutTextLane();
+      drawPreview();
+      const idx2 = S.clips.indexOf(tDrag.cl);
+      S.playhead = projectStart(idx2) + tx.start;
+      updateTimeUI();
+    }
+    function tEnd() {
+      document.removeEventListener('pointermove', tMove);
+      document.removeEventListener('pointerup', tEnd);
+      document.removeEventListener('pointercancel', tEnd);
+      if (!tDrag) return;
+      const moved = tDrag.moved;
+      tDrag = null;
+      if (moved) { scheduleSave(); renderTextLane(); toast('اتظبط وقت النص'); }
+    }
+  }
+
+  // سحب النص على المعاينة
+  let pDrag = null;
+  els.preview.addEventListener('pointerdown', (e) => {
+    const idx = clipIndexAt(S.playhead);
+    const cl = S.clips[idx];
+    if (!cl) return;
+    const lt = clamp(S.playhead - projectStart(idx), 0, clipDur(cl));
+    const r = els.preview.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width * S.res.w;
+    const py = (e.clientY - r.top) / r.height * S.res.h;
+    const hit = hitText(cl, lt, px, py);
+    if (!hit) return;
+    e.preventDefault();
+    S.textSel = hit.id;
+    pDrag = { hit, cl, x0: e.clientX, y0: e.clientY, fx: textX(hit), fy: hit.y };
+    document.addEventListener('pointermove', pMove);
+    document.addEventListener('pointerup', pEnd);
+    document.addEventListener('pointercancel', pEnd);
+    renderTextLane();
+    drawPreview();
+  });
+  function pMove(e) {
+    if (!pDrag) return;
+    const r = els.preview.getBoundingClientRect();
+    const dx = (e.clientX - pDrag.x0) / r.width;
+    const dy = (e.clientY - pDrag.y0) / r.height;
+    const bx = textBox(pctx, pDrag.hit, S.res.w, S.res.h);
+    const hx = bx.w / 2 / S.res.w, hy = bx.h / 2 / S.res.h;
+    pDrag.hit.x = clamp(pDrag.fx + dx, Math.min(0.5, hx), Math.max(0.5, 1 - hx));
+    pDrag.hit.y = clamp(pDrag.fy + dy, Math.min(0.5, hy), Math.max(0.5, 1 - hy));
+    drawPreview();
+  }
+  function pEnd() {
+    document.removeEventListener('pointermove', pMove);
+    document.removeEventListener('pointerup', pEnd);
+    document.removeEventListener('pointercancel', pEnd);
+    if (!pDrag) return;
+    pDrag = null;
+    scheduleSave();
+    toast('اتظبط مكان النص');
+  }
 
   // لوحة المقطع: حجم/موضع/دوران + keyframes
   const KF_KEYS = ['scale', 'x', 'y', 'rot'];
@@ -1378,16 +1594,29 @@ async function init() {
   $('#trimIn').addEventListener('input', () => { applyTrimLive(); });
   $('#trimOut').addEventListener('input', () => { applyTrimLive(); });
 
-  $('#textSize').addEventListener('input', syncTextLabels);
+  $('#textSize').addEventListener('input', () => {
+    syncTextLabels();
+    const v = parseFloat($('#textSize').value);
+    textEdit.size = v;
+    styleSelected('size', v);
+  });
   $('#textStart').addEventListener('input', syncTextLabels);
   $('#textEnd').addEventListener('input', syncTextLabels);
   $$('#textPos button').forEach((b) => b.addEventListener('click', () => {
     textEdit.y = parseFloat(b.dataset.y);
     $$('#textPos button').forEach((x) => x.classList.toggle('on', x === b));
+    styleSelected('y', textEdit.y);
   }));
   $$('#textColor button').forEach((b) => b.addEventListener('click', () => {
     textEdit.color = b.dataset.color;
     $$('#textColor button').forEach((x) => x.classList.toggle('on', x === b));
+    styleSelected('color', textEdit.color);
+  }));
+  $$('#fontList button').forEach((b) => b.addEventListener('click', () => {
+    textEdit.font = b.dataset.font;
+    $$('#fontList button').forEach((x) => x.classList.toggle('on', x === b));
+    if (!styleSelected('font', textEdit.font)) toast('الخط: ' + b.dataset.font);
+    else toast('اتغيّر الخط');
   }));
   $('#textApply').addEventListener('click', addText);
 
@@ -1497,6 +1726,7 @@ async function init() {
     state: S, importFiles, exportVideo, splitAtPlayhead, seekToProject,
     totalDuration, lastExport: null, lastExportBlob: null, drawPreview, addText, setSpeed,
     saveProject, restoreProject, clearProject, openProject, newProject, showHome, renderHome, propAt,
+    renderTimeline, renderTextLane, textBox, hitText, selectText,
   };
 }
 

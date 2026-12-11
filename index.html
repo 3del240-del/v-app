@@ -13,6 +13,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="V">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@700;900&family=Tajawal:wght@700;900&family=Almarai:wght@700;800&family=Amiri:wght@700&family=Rubik:wght@700;900&family=Changa:wght@700;800&family=El+Messiri:wght@700&family=Reem+Kufi:wght@700&family=Baloo+Bhaijaan+2:wght@700;800&family=Noto+Kufi+Arabic:wght@700;800&family=Noto+Naskh+Arabic:wght@700&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -82,6 +85,7 @@
           <div class="tl-ruler" id="tlRuler"></div>
           <div class="lane" id="laneVideo"></div>
           <div class="lane audio" id="laneAudio"></div>
+          <div class="lane txt" id="laneText"></div>
         </div>
       </div>
       <div class="playhead" id="playhead"></div>
@@ -164,6 +168,8 @@
     <textarea id="textInput" rows="2" placeholder="اكتب النص هنا"></textarea>
     <div class="row"><span>الحجم</span><span class="val" id="textSizeLbl">8</span></div>
     <input type="range" id="textSize" min="3" max="16" step="0.5" value="8">
+    <div class="row"><span>الخط</span></div>
+    <div class="chips fonts" id="fontList"><button data-font="Cairo" style="font-family:'Cairo';font-weight:700">القاهرة</button><button data-font="Tajawal" style="font-family:'Tajawal';font-weight:700">تجوّل</button><button data-font="Almarai" style="font-family:'Almarai';font-weight:700">المراعي</button><button data-font="Amiri" style="font-family:'Amiri';font-weight:700">أميري</button><button data-font="Rubik" style="font-family:'Rubik';font-weight:700">روبيك</button><button data-font="Changa" style="font-family:'Changa';font-weight:700">تشانغا</button><button data-font="El Messiri" style="font-family:'El Messiri';font-weight:700">المسيري</button><button data-font="Reem Kufi" style="font-family:'Reem Kufi';font-weight:700">ريم كوفي</button><button data-font="Baloo Bhaijaan 2" style="font-family:'Baloo Bhaijaan 2';font-weight:700">بالو</button><button data-font="Noto Kufi Arabic" style="font-family:'Noto Kufi Arabic';font-weight:700">كوفي</button><button data-font="Noto Naskh Arabic" style="font-family:'Noto Naskh Arabic';font-weight:700">نسخ</button></div>
     <div class="row"><span>المكان</span></div>
     <div class="chips" id="textPos">
       <button data-y="0.16">أعلى</button><button data-y="0.5" class="on">وسط</button><button data-y="0.86">أسفل</button>

@@ -246,13 +246,13 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .editview{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
 
 /* ---------- two-lane timeline ---------- */
-.tlbar{display:flex;gap:6px;overflow-x:auto;padding:8px 10px 8px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.tlbar{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
 .tlbar::-webkit-scrollbar{display:none}
 .tlbtn{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 13px;
   border-radius:11px;background:var(--panel2);border:1px solid var(--line);font-size:10.5px;color:var(--dim);font-weight:600}
 .tlbtn svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tlbtn:active{background:var(--panel3)}
-.tlwrap{position:relative;height:168px;overflow:hidden}
+.tlwrap{position:relative;height:204px;overflow:hidden}
 .tl{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;direction:ltr}
 .tl::-webkit-scrollbar{display:none}
 .tl-inner{position:relative;height:100%;direction:ltr}
@@ -270,6 +270,18 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .tla{position:absolute;top:0;height:100%;border-radius:8px;overflow:hidden;background:#0d1622;border:1.5px solid transparent}
 .tla.sel{border-color:var(--accent)}
 .tla canvas{width:100%;height:100%;display:block}
+.lane.txt{height:40px;margin-top:6px;background:#191428}
+.tlt{position:absolute;top:0;height:100%;border-radius:6px;background:#2b2350;border:1.5px solid transparent;
+  display:flex;align-items:center;justify-content:center;touch-action:none;overflow:hidden}
+.tlt.sel{border-color:var(--accent)}
+.tlt span{font-size:9.5px;color:#d6d9ff;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  pointer-events:none;direction:rtl}
+.tlt i{position:absolute;top:2px;bottom:2px;width:11px;background:rgba(255,255,255,.22);border-radius:3px}
+.tlt i.l{left:2px}
+.tlt i.r{right:2px}
+.chips.fonts{flex-wrap:wrap;overflow:visible;gap:6px}
+.chips.fonts button{min-width:auto;padding:7px 13px;font-size:14px;line-height:1.2}
+.text-item.sel{background:#20203a;border-color:var(--accent)}
 .playhead{position:absolute;left:50%;top:0;bottom:0;width:2px;background:#fff;transform:translateX(-1px);pointer-events:none;z-index:6}
 .playhead::before{content:"";position:absolute;top:-1px;left:50%;transform:translateX(-50%);width:12px;height:12px;
   background:#fff;clip-path:polygon(0 0,100% 0,50% 100%)}
