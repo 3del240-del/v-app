@@ -2970,7 +2970,12 @@ async function init() {
         if (sessionStorage.getItem('v-sw-reloaded') === '1') return;
         sessionStorage.setItem('v-sw-reloaded', '1');
       } catch (e) {}
-      setTimeout(() => { window.location.reload(); }, 120);
+      // نحفظ أي تغيير قبل إعادة التحميل عشان ما يضيعش
+      const doReload = () => setTimeout(() => { window.location.reload(); }, 150);
+      try {
+        if (S.clips.length) Promise.resolve(saveProject()).then(doReload, doReload);
+        else doReload();
+      } catch (e) { doReload(); }
     });
     setTimeout(() => { try { sessionStorage.removeItem('v-sw-reloaded'); } catch (e) {} }, 6000);
   }
