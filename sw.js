@@ -1,9 +1,10 @@
-const CACHE = 'v-app-v27';
+const CACHE = 'v-app-v28';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './mp4-muxer.mjs',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -27,7 +28,7 @@ self.addEventListener('activate', (e) => {
 });
 
 function isCore(url) {
-  return url.pathname.endsWith('/') || /\.(html|css|js|webmanifest)$/.test(url.pathname);
+  return url.pathname.endsWith('/') || /\.(html|css|js|mjs|webmanifest)$/.test(url.pathname);
 }
 
 self.addEventListener('fetch', (e) => {

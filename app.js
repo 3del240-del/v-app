@@ -664,9 +664,10 @@ function drawFrame(ctx, video, clip, clipTime, W, H, opts) {
     if (rot) ctx.rotate(rot);
     const fx = clip.flipH ? -1 : 1, fy = clip.flipV ? -1 : 1;
     if (sc !== 1 || fx !== 1 || fy !== 1) ctx.scale(sc * fx, sc * fy);
-    ctx.filter = filt;
+    const neutral = !col.temp && col.bright === 100 && col.contrast === 100 && col.sat === 100;
+    if (!neutral) ctx.filter = filt;
     ctx.drawImage(video, -dw / 2, -dh / 2, dw, dh);
-    ctx.filter = 'none';
+    if (!neutral) ctx.filter = 'none';
     ctx.restore();
     if (col.vig > 0) {
       const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.max(W, H) * 0.72);
@@ -1920,7 +1921,321 @@ function exportSize() {
   return { w: Math.max(2, w), h: Math.max(2, h) };
 }
 
+/* ============ تصدير بإطارات ثابتة (WebCodecs) ============ */
+const wcAudioCache = new Map();
+let wcModule = null;
+
+function wcReady() {
+  return typeof window.VideoEncoder === 'function' && typeof window.VideoFrame === 'function';
+}
+
+async function wcMuxerModule() {
+  if (!wcModule) wcModule = await import('./mp4-muxer.mjs');
+  return wcModule;
+}
+
+async function wcDecodeAudio(clip) {
+  const key = clipSrcKey(clip);
+  if (wcAudioCache.has(key)) return wcAudioCache.get(key);
+  const job = (async () => {
+    try {
+      if (!clip.file || !clip.file.arrayBuffer) return null;
+      const buf = await clip.file.arrayBuffer();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      const tmp = new AC({ sampleRate: 48000 });
+      const ab = await new Promise((res, rej) => {
+        let settled = false;
+        const ok = (b) => { if (!settled) { settled = true; res(b); } };
+        const bad = (e) => { if (!settled) { settled = true; rej(e); } };
+        try {
+          const p = tmp.decodeAudioData(buf, ok, bad);
+          if (p && p.then) p.then(ok).catch(bad);
+        } catch (e) { bad(e); }
+      });
+      try { tmp.close(); } catch (e) {}
+      return ab;
+    } catch (e) { return null; }
+  })();
+  wcAudioCache.set(key, job);
+  return job;
+}
+
+async function wcMixAudio(total) {
+  const sr = 48000;
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OAC) return null;
+  const frames = Math.max(1024, Math.ceil(total * sr));
+  const oc = new OAC(2, frames, sr);
+  let used = 0;
+  for (let i = 0; i < S.clips.length; i++) {
+    const c = S.clips[i];
+    if (c.muted || !(c.volume > 0)) continue;
+    const ab = await wcDecodeAudio(c);
+    if (!ab) continue;
+    const w = audioWindow(c);
+    const a0 = Math.max(w[0], c.in, 0);
+    const a1 = Math.min(w[1], c.out, ab.duration);
+    if (!(a1 - a0 > 0.03)) continue;
+    const when = projectStart(i) + (a0 - c.in) / c.speed;
+    const g = oc.createGain();
+    g.gain.value = Math.min(1, c.volume);
+    g.connect(oc.destination);
+    const s = oc.createBufferSource();
+    s.buffer = ab;
+    s.playbackRate.value = c.speed;
+    s.connect(g);
+    try { s.start(Math.max(0, when), a0, a1 - a0); used++; } catch (e) {}
+  }
+  if (!used) return null;
+  return await oc.startRendering();
+}
+
+async function wcPickVideo(W, H, fps, bitrate) {
+  const avc = ['avc1.640034', 'avc1.640033', 'avc1.4d0033', 'avc1.4d002a', 'avc1.4d0028', 'avc1.42002a', 'avc1.42001f'];
+  for (const codec of avc) {
+    try {
+      const s = await VideoEncoder.isConfigSupported({ codec, width: W, height: H, bitrate, framerate: fps });
+      if (s && s.supported) return { codec, mux: 'avc', label: 'H.264' };
+    } catch (e) {}
+  }
+  for (const codec of ['vp09.00.10.08', 'vp09.00.31.08']) {
+    try {
+      const s = await VideoEncoder.isConfigSupported({ codec, width: W, height: H, bitrate, framerate: fps });
+      if (s && s.supported) return { codec, mux: 'vp9', label: 'VP9' };
+    } catch (e) {}
+  }
+  return null;
+}
+
+async function wcPickAudio() {
+  if (typeof window.AudioEncoder !== 'function') return null;
+  const cands = [{ codec: 'mp4a.40.2', mux: 'aac' }, { codec: 'opus', mux: 'opus' }];
+  for (const c of cands) {
+    try {
+      const s = await AudioEncoder.isConfigSupported({ codec: c.codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 });
+      if (s && s.supported) return c;
+    } catch (e) {}
+  }
+  return null;
+}
+
+async function wcSeekFrame(t) {
+  const v = els.video;
+  if (!isFinite(t)) return;
+  if (Math.abs(v.currentTime - t) < 0.0006) return;
+  const p = once(v, 'seeked', 8000);
+  try { v.currentTime = t; } catch (e) { return; }
+  await p;
+  if (v.requestVideoFrameCallback) {
+    await new Promise((res) => {
+      let done = false;
+      const fin = () => { if (done) return; done = true; res(); };
+      try { v.requestVideoFrameCallback(fin); } catch (e) { fin(); }
+      setTimeout(fin, 150);
+    });
+  }
+}
+
+async function wcCaptureClip(ctx, canvas, W, H, fps, enc, ci, clip, startIdx, endIdx, state, getErr) {
+  const v = els.video;
+  await loadClip(ci);
+  v.playbackRate = clip.speed;
+  await wcSeekFrame(clip.in);
+  const off = projectStart(ci);
+  const len = clipDur(clip);
+  let pending = null;
+  let useRvfc = typeof v.requestVideoFrameCallback === 'function';
+  const arm = () => {
+    if (!useRvfc) return;
+    try {
+      v.requestVideoFrameCallback((now, meta) => {
+        pending = (meta && typeof meta.mediaTime === 'number') ? meta.mediaTime : v.currentTime;
+        arm();
+      });
+    } catch (e) { useRvfc = false; }
+  };
+  arm();
+  try { await v.play(); } catch (e) {}
+  await new Promise((resolve) => {
+    let stopped = false;
+    const done = () => { if (stopped) return; stopped = true; try { v.pause(); } catch (e) {} resolve(); };
+    const emit = (local) => {
+      const projT = off + local;
+      const idx = Math.min(endIdx - 1, Math.round(projT * fps));
+      drawFrame(ctx, v, clip, local, W, H);
+      if (S.overlays.length) { syncOverlayVideos(projT, true); drawOverlays(ctx, projT, W, H); }
+      while (state.next <= idx && state.next < endIdx) {
+        const vf = new VideoFrame(canvas, { timestamp: Math.round(state.next * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(vf, { keyFrame: state.next % Math.max(1, fps * 2) === 0 });
+        vf.close();
+        state.next++;
+      }
+    };
+    let firstDrawn = true;
+    emit(0);
+    const tick = () => {
+      if (stopped) return;
+      if (S.cancelExport || getErr()) { done(); return; }
+      let local = null;
+      if (useRvfc) {
+        if (pending != null) { local = Math.max(0, Math.min(len, (pending - clip.in) / clip.speed)); pending = null; }
+      } else {
+        local = Math.max(0, Math.min(len, (v.currentTime - clip.in) / clip.speed));
+      }
+      if (local != null || !firstDrawn) {
+        const l = local == null ? 0 : local;
+        emit(l);
+        firstDrawn = true;
+      }
+      if (enc.encodeQueueSize > 14 && !v.paused) { try { v.pause(); } catch (e) {} }
+      else if (v.paused && enc.encodeQueueSize < 5 && !v.ended) { try { v.play(); } catch (e) {} }
+      const at = local == null ? (v.currentTime - clip.in) / clip.speed : local;
+      if (v.ended || v.currentTime >= clip.out - 0.012 || at >= len - 0.004) { done(); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    setTimeout(() => { if (!stopped) done(); }, Math.ceil(len * 1000 / Math.max(0.25, clip.speed)) + 30000);
+  });
+  return true;
+}
+
+async function exportWithWebCodecs() {
+  const size = exportSize();
+  const W = size.w, H = size.h;
+  const fps = S.exportOpts.fps || 30;
+  const total = totalDuration();
+  const N = Math.max(1, Math.round(total * fps));
+  const bitrate = Math.round(clamp(Math.max(S.exportOpts.bitrate || 4000000, W * H * fps * 0.08), 2000000, 24000000));
+  const vcfg = await wcPickVideo(W, H, fps, bitrate);
+  if (!vcfg) { const e = new Error('no-video-codec'); e.wc = true; throw e; }
+  const mod = await wcMuxerModule();
+  const acfg = await wcPickAudio();
+  const mix = acfg ? await wcMixAudio(total) : null;
+
+  S.exporting = true;
+  S.cancelExport = false;
+  els.exportBtn.disabled = true;
+  stopPlay();
+  ensureAudio();
+  if (monitorGain) monitorGain.gain.value = 0;
+  let wakeLock = null;
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  try { await loadFonts(); } catch (e) {}
+
+  const target = new mod.ArrayBufferTarget();
+  const muxOpts = { target, video: { codec: vcfg.mux, width: W, height: H, frameRate: fps }, fastStart: 'in-memory' };
+  if (mix && acfg) muxOpts.audio = { codec: acfg.mux, numberOfChannels: 2, sampleRate: 48000 };
+  const muxer = new mod.Muxer(muxOpts);
+
+  let vErr = null;
+  const enc = new VideoEncoder({
+    output: (chunk, meta) => { try { muxer.addVideoChunk(chunk, meta); } catch (e) { vErr = vErr || e; } },
+    error: (e) => { vErr = vErr || e; },
+  });
+  enc.configure({ codec: vcfg.codec, width: W, height: H, bitrate, framerate: fps, latencyMode: 'quality' });
+
+  const titleEl = $('#expTitle');
+  if (titleEl) titleEl.textContent = 'جاري التصدير…';
+  openSheet('#exportModal');
+  $('#expFill').style.width = '0%';
+  $('#expPct').textContent = '0%';
+
+  try {
+    if (mix && acfg) {
+      const aenc = new AudioEncoder({
+        output: (chunk, meta) => { try { muxer.addAudioChunk(chunk, meta); } catch (e) {} },
+        error: () => {},
+      });
+      aenc.configure({ codec: acfg.codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 });
+      const sr = 48000, CH = 2, CHUNK = 1024;
+      const L = mix.getChannelData(0);
+      const R = mix.numberOfChannels > 1 ? mix.getChannelData(1) : L;
+      for (let off = 0; off < mix.length; off += CHUNK) {
+        const n = Math.min(CHUNK, mix.length - off);
+        const data = new Float32Array(n * CH);
+        data.set(L.subarray(off, off + n), 0);
+        data.set(R.subarray(off, off + n), n);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: n, numberOfChannels: CH, timestamp: Math.round(off / sr * 1e6), data });
+        aenc.encode(ad);
+        ad.close();
+        if (aenc.encodeQueueSize > 60) await new Promise((r) => setTimeout(r, 0));
+      }
+      await aenc.flush();
+      try { aenc.close(); } catch (e) {}
+    }
+
+    // تسجيل بالتتابع: الفيديو بيشتغل طبيعي والمحرك بياخد كل فريم على شبكة زمنية ثابتة
+    const state = { next: 0 };
+    for (let ci = 0; ci < S.clips.length; ci++) {
+      if (S.cancelExport) throw new Error('cancelled');
+      const clip = S.clips[ci];
+      const off = projectStart(ci);
+      const len = clipDur(clip);
+      const startIdx = Math.round(off * fps);
+      const endIdx = Math.min(N, Math.round((off + len) * fps));
+      while (state.next < startIdx) state.next++;
+      await wcCaptureClip(ctx, canvas, W, H, fps, enc, ci, clip, startIdx, endIdx, state, () => vErr);
+      if (vErr) throw vErr;
+      while (state.next < endIdx) {
+        const vf = new VideoFrame(canvas, { timestamp: Math.round(state.next * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(vf, { keyFrame: state.next % Math.max(1, fps * 2) === 0 });
+        vf.close();
+        state.next++;
+      }
+      const pct = clamp((state.next / N) * 100, 0, 100);
+      $('#expFill').style.width = pct + '%';
+      $('#expPct').textContent = Math.round(pct) + '%';
+    }
+    await enc.flush();
+    try { enc.close(); } catch (e) {}
+    if (vErr) throw vErr;
+    muxer.finalize();
+    const blob = new Blob([target.buffer], { type: 'video/mp4' });
+    if (!blob.size) throw new Error('empty-file');
+    const name = 'V-' + Date.now() + '.mp4';
+    const url = URL.createObjectURL(blob);
+    window.__V.lastExport = { size: blob.size, type: 'video/mp4', duration: total, name, mode: 'webcodecs', fps: fps, w: W, h: H };
+    window.__V.lastExportBlob = blob;
+    $('#expFill').style.width = '100%';
+    $('#expPct').textContent = '100%';
+    closeSheets();
+    const dl = $('#resDownload');
+    dl.href = url;
+    dl.download = name;
+    $('#resInfo').textContent = 'المدة ' + fmt(total) + ' • الحجم ' + (blob.size / 1048576).toFixed(1) + ' ميجا • MP4 • ' + vcfg.label + ' ' + W + '×' + H + ' • ' + fps + ' إطار/ث';
+    openSheet('#resultModal');
+    S.lastBlob = blob;
+    S.lastName = name;
+  } finally {
+    try { enc.close(); } catch (e) {}
+    try { if (wakeLock) await wakeLock.release(); } catch (e) {}
+    try { els.video.pause(); } catch (e) {}
+    S.exporting = false;
+    els.exportBtn.disabled = !S.clips.length;
+    if (monitorGain) monitorGain.gain.value = 1;
+  }
+}
+
 async function exportVideo() {
+  if (!S.clips.length) { toast('ضيف فيديو الأول'); return; }
+  if (S.exporting) return;
+  if (wcReady()) {
+    try { await exportWithWebCodecs(); return; }
+    catch (e) {
+      console.warn('WebCodecs export failed:', e);
+      if (S.cancelExport) { closeSheets(); S.cancelExport = false; toast('اتلغى التصدير'); return; }
+      toast('التصدير السريع مش متاح هنا — بصدّر بالطريقة العادية');
+    }
+  }
+  return exportWithRecorder();
+}
+
+async function exportWithRecorder() {
   if (!S.clips.length) { toast('ضيف فيديو الأول'); return; }
   if (S.exporting) return;
   stopPlay();
