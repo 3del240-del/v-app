@@ -327,9 +327,12 @@ async function hydrateOverlays(rec) {
 
 async function hydrate(rec) {
   const out = [];
+  const urlCache = new Map();
   for (const c of rec.clips || []) {
     if (!c || !c.file) continue;
-    const url = URL.createObjectURL(c.file);
+    const key = clipSrcKey(c);
+    let url = urlCache.get(key);
+    if (!url) { url = URL.createObjectURL(c.file); urlCache.set(key, url); }
     const meta = await probe(url);
     if (!meta) { URL.revokeObjectURL(url); continue; }
     out.push(Object.assign({}, c, {
@@ -1050,11 +1053,16 @@ async function loadClip(i) {
   const clip = S.clips[i];
   if (!clip) return false;
   if (els.video.dataset.clipId === clip.id) return true;
+  if (els.video.dataset.srcKey && els.video.dataset.srcKey === clipSrcKey(clip) && els.video.readyState >= 2) {
+    els.video.dataset.clipId = clip.id;
+    return true;
+  }
   if (els.video.src && els.video.src === clip.url && els.video.readyState >= 2) {
     els.video.dataset.clipId = clip.id;
     return true;
   }
   els.video.src = clip.url;
+  els.video.dataset.srcKey = clipSrcKey(clip);
   els.video.dataset.clipId = clip.id;
   els.video.load();
   await once(els.video, 'loadeddata', 12000);
@@ -1129,8 +1137,16 @@ function loop(token) {
   requestAnimationFrame(() => loop(token));
 }
 
+function clipSrcKey(c) {
+  if (!c) return '';
+  const f = c.file;
+  if (f && typeof f.size === 'number') return 'f:' + (f.name || '') + ':' + f.size + ':' + (f.lastModified || 0);
+  return 'u:' + (c.url || '');
+}
 function canFlow(a, b) {
-  return !!a && !!b && a.url === b.url && Math.abs(b.in - a.out) < 0.12 && !b.ended;
+  if (!a || !b || b.ended) return false;
+  if (Math.abs(b.in - a.out) >= 0.12) return false;
+  return clipSrcKey(a) === clipSrcKey(b);
 }
 
 let preV = null;
@@ -1950,44 +1966,58 @@ async function exportVideo() {
     $('#expPct').textContent = '0%';
 
     let doneTime = 0;
-    for (let i = 0; i < S.clips.length; i++) {
-      if (S.cancelExport) break;
-      const clip = S.clips[i];
-      const prevClip = i > 0 ? S.clips[i - 1] : null;
-      const flowing = canFlow(prevClip, clip) && !els.video.paused && !els.video.ended;
-      if (flowing) {
-        els.video.muted = false;
-        els.video.playbackRate = clip.speed;
-        applyGain(clip);
-      } else {
-        await loadClip(i);
-        els.video.muted = false;
-        els.video.playbackRate = clip.speed;
-        applyGain(clip);
-        await seekVideo(clip.in);
-        try { await els.video.play(); } catch (e) {}
-      }
-      const clipLen = clipDur(clip);
-      await new Promise((resolve) => {
-        const step = () => {
-          if (S.cancelExport) { resolve(); return; }
-          const tClip = Math.max(0, (els.video.currentTime - clip.in) / clip.speed);
-          gateAudio(clip, tClip);
-          drawFrame(ctx, els.video, clip, tClip, W, H);
-          const tProj = doneTime + tClip;
-          if (S.overlays.length) { syncOverlayVideos(tProj, true); drawOverlays(ctx, tProj, W, H); }
-          const pct = clamp(((doneTime + Math.min(tClip, clipLen)) / total) * 100, 0, 100);
-          $('#expFill').style.width = pct + '%';
-          $('#expPct').textContent = Math.round(pct) + '%';
-          if (tClip >= clipLen - 0.02 || els.video.ended) { resolve(); return; }
-          requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      });
-      const nextClip = S.clips[i + 1];
-      if (!canFlow(clip, nextClip)) els.video.pause();
-      doneTime += clipLen;
+    let ci = 0;
+    {
+      const first = S.clips[0];
+      await loadClip(0);
+      els.video.muted = false;
+      els.video.playbackRate = first.speed;
+      applyGain(first);
+      await seekVideo(first.in);
+      try { await els.video.play(); } catch (e) {}
     }
+    // حلقة واحدة متصلة لكل المشروع: مفيش وقفة عند حدود المقاطع
+    await new Promise((resolve) => {
+      const step = () => {
+        if (S.cancelExport) { resolve(); return; }
+        const clip = S.clips[ci];
+        if (!clip) { resolve(); return; }
+        const clipLen = clipDur(clip);
+        const tClip = Math.max(0, (els.video.currentTime - clip.in) / clip.speed);
+        gateAudio(clip, tClip);
+        drawFrame(ctx, els.video, clip, tClip, W, H);
+        const tProj = doneTime + Math.min(tClip, clipLen);
+        if (S.overlays.length) { syncOverlayVideos(tProj, true); drawOverlays(ctx, tProj, W, H); }
+        const pct = clamp((tProj / total) * 100, 0, 100);
+        $('#expFill').style.width = pct + '%';
+        $('#expPct').textContent = Math.round(pct) + '%';
+
+        if (tClip >= clipLen - 0.015 || els.video.ended) {
+          const next = ci + 1;
+          if (next >= S.clips.length) { resolve(); return; }
+          const nc = S.clips[next];
+          doneTime += clipLen;
+          if (canFlow(clip, nc)) {
+            ci = next;
+            els.video.dataset.clipId = nc.id;
+            els.video.playbackRate = nc.speed;
+            applyGain(nc);
+          } else {
+            ci = next;
+            els.video.pause();
+            loadClip(next).then(() => {
+              els.video.playbackRate = nc.speed;
+              applyGain(nc);
+              return seekVideo(nc.in);
+            }).then(() => els.video.play()).catch(() => {});
+          }
+          requestAnimationFrame(step);
+          return;
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
 
     // لقطة أخيرة عشان آخر فريم ما يضيعش
     drawFrame(ctx, els.video, S.clips[S.clips.length - 1], clipDur(S.clips[S.clips.length - 1]), W, H);
@@ -2744,8 +2774,7 @@ async function init() {
       const dx = e.clientX - bDrag.x;
       if (!bMoved && Math.abs(dx) < 6) return;
       bMoved = true;
-      const rtl = getComputedStyle(barEl).direction === 'rtl';
-      barEl.scrollLeft = bDrag.sl + (rtl ? dx : -dx);
+      barEl.scrollLeft = bDrag.sl - dx;
     });
     document.addEventListener('pointerup', () => { bDrag = null; setTimeout(() => { bMoved = false; }, 60); });
     document.addEventListener('pointercancel', () => { bDrag = null; bMoved = false; });
