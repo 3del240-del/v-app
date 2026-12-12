@@ -960,6 +960,7 @@ function fitPreview() {
   const host = els.preview.parentElement;
   if (!host) return;
   const box = host.getBoundingClientRect();
+  if (box.width < 1 || box.height < 1) return; // المسرح مخفي لسه — منكتبش مقاس غلط
   const ar = (S.res.w || 9) / (S.res.h || 16);
   let w = box.width - 24, h = w / ar;
   if (h > box.height - 24) { h = box.height - 24; w = h * ar; }
@@ -3328,6 +3329,7 @@ async function init() {
   renderAll();
   if (hadProject) {
     showEditor();
+    fitPreview(); // بعد ما المسرح يظهر — عشان المعاينة تاخد مقاسها
     if (S.clips.length) setTimeout(() => { seekToProject(0).catch(() => {}); }, 260);
   } else showHome();
   let rzT = null;
