@@ -2207,7 +2207,7 @@ async function exportWithWebCodecs() {
     const dl = $('#resDownload');
     dl.href = url;
     dl.download = name;
-    $('#resInfo').textContent = 'المدة ' + fmt(total) + ' • الحجم ' + (blob.size / 1048576).toFixed(1) + ' ميجا • MP4 • ' + vcfg.label + ' ' + W + '×' + H + ' • ' + fps + ' إطار/ث';
+    $('#resInfo').innerHTML = 'المدة ' + fmt(total) + ' • ' + (blob.size / 1048576).toFixed(1) + ' ميجا' + '<br>' + W + '×' + H + ' • MP4 • ' + vcfg.label + ' • ' + fps + ' إطار/ث';
     openSheet('#resultModal');
     S.lastBlob = blob;
     S.lastName = name;
